@@ -1,0 +1,96 @@
+name: Release
+
+# A version tag builds the downloads and puts them in a draft release.
+# A manual run only builds them, to try them before tagging.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+      NAME: porthound-${{ matrix.arch }}-linux
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches Cargo.toml
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+
+      - name: Install the musl C compiler
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Run tests
+        run: cargo test --locked --target "$TARGET"
+
+      - name: Build
+        run: cargo build --locked --release --target "$TARGET"
+
+      - name: Check the binary
+        run: |
+          bin="target/$TARGET/release/porthound"
+          "$bin" --version
+          "$bin" templates test templates/builtin templates/examples
+          if readelf -d "$bin" | grep NEEDED; then echo "the binary is not static"; exit 1; fi
+
+      - name: Package
+        run: |
+          mkdir -p "dist/$NAME"
+          cp "target/$TARGET/release/porthound" README.md LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md "dist/$NAME/"
+          {
+            python3 scripts/licenses.py "$TARGET"
+            echo "Rust standard library"
+            cat "$(rustc --print sysroot)/share/doc/rust/LICENSE-MIT"
+            echo "musl C library"
+            cat /usr/share/doc/musl-tools/copyright
+          } > "dist/$NAME/LICENSES.txt"
+          tar -C dist --owner=0 --group=0 --numeric-owner -czf "$NAME.tar.gz" "$NAME"
+          sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: porthound-*.tar.gz*
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## \[/{on = index($0, "[" v "]")} on && !/^## \[/' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "PortHound $GITHUB_REF_NAME" --notes-file notes.md porthound-*.tar.gz*
