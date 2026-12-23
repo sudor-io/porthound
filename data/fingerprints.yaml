@@ -1,0 +1,34 @@
+# Greeting and banner fingerprints. The first match wins.
+# Groups: v = version, os = operating system hint.
+- { service: ssh, product: OpenSSH for Windows, cpe: "openbsd:openssh", match: '^SSH-[\d.]+-OpenSSH_for_Windows_(?P<v>[\w.]+)' }
+- { service: ssh, product: OpenSSH, cpe: "openbsd:openssh", match: '^SSH-[\d.]+-OpenSSH_(?P<v>[\w.]+)(?: (?P<os>Debian|Ubuntu|FreeBSD|Raspbian))?' }
+- { service: ssh, product: Dropbear, cpe: "dropbear_ssh_project:dropbear_ssh", match: '^SSH-[\d.]+-dropbear_(?P<v>[\w.]+)' }
+- { service: ssh, product: libssh, cpe: "libssh:libssh", match: '^SSH-[\d.]+-libssh[_-](?P<v>[\d.]+)' }
+- { service: ssh, match: '^SSH-[\d.]+-' }
+- { service: vnc, match: '^RFB \d{3}\.\d{3}' }
+- { service: rsync, match: '^@RSYNCD: ' }
+- { service: ftp, product: vsftpd, cpe: "vsftpd_project:vsftpd", match: '^220[ -].*\(vsFTPd (?P<v>[\d.]+)\)' }
+- { service: ftp, product: ProFTPD, cpe: "proftpd:proftpd", match: '^220[ -]ProFTPD (?P<v>[\d.]+\w*)' }
+- { service: ftp, product: Pure-FTPd, cpe: "pureftpd:pure-ftpd", match: '^220[ -].*Pure-FTPd' }
+- { service: ftp, product: FileZilla Server, cpe: "filezilla-project:filezilla_server", match: '^220[ -].*FileZilla Server (?:version )?(?P<v>[\d.]+)' }
+- { service: ftp, product: Microsoft FTP Service, match: '^220[ -].*Microsoft FTP Service' }
+- { service: smtp, product: Exim, cpe: "exim:exim", match: '^220[ -].*ESMTP Exim (?P<v>[\d.]+)' }
+- { service: smtp, product: Postfix, cpe: "postfix:postfix", match: '^220[ -].*ESMTP Postfix(?: \((?P<os>Debian|Ubuntu)[^)]*\))?' }
+- { service: smtp, product: Sendmail, cpe: "sendmail:sendmail", match: '^220[ -].*Sendmail (?P<v>[\d.]+)' }
+- { service: smtp, product: Microsoft Exchange, match: '^220[ -].*Microsoft ESMTP MAIL Service' }
+- { service: smtp, match: '^220[ -].*\b(?:E?SMTP|[Mm]ail)\b' }
+- { service: ftp, match: '^220[ -].*(?i:ftp)' }
+- { service: pop3, product: Dovecot, cpe: "dovecot:dovecot", match: '^\+OK.*Dovecot' }
+- { service: pop3, match: '^\+OK' }
+- { service: imap, product: Dovecot, cpe: "dovecot:dovecot", match: '^\* (?:OK|PREAUTH).*Dovecot' }
+- { service: imap, match: '^\* (?:OK|PREAUTH|BYE)' }
+- { service: http-server, product: nginx, cpe: "f5:nginx", match: '^nginx/(?P<v>[\d.]+)(?: \((?P<os>\w+)\))?' }
+- { service: http-server, product: Apache httpd, cpe: "apache:http_server", match: '^Apache/(?P<v>[\d.]+)(?: \((?P<os>[\w ]+)\))?' }
+- { service: http-server, product: Microsoft IIS, cpe: "microsoft:internet_information_services", match: '^Microsoft-IIS/(?P<v>[\d.]+)' }
+- { service: http-server, product: lighttpd, cpe: "lighttpd:lighttpd", match: '^lighttpd/(?P<v>[\d.]+)' }
+- { service: http-server, product: OpenResty, cpe: "openresty:openresty", match: '^openresty/(?P<v>[\d.]+)' }
+- { service: http-server, product: Jetty, cpe: "eclipse:jetty", match: '^Jetty\((?P<v>[\d.]+)' }
+- { service: http-server, product: Squid, cpe: "squid-cache:squid", match: '^squid/(?P<v>[\d.]+)' }
+- { service: http-server, product: Caddy, cpe: "caddyserver:caddy", match: '^Caddy' }
+- { service: http-server, product: MinIO, cpe: "minio:minio", match: '^MinIO' }
+- { service: http-server, product: Microsoft HTTPAPI, match: '^Microsoft-HTTPAPI/(?P<v>[\d.]+)' }

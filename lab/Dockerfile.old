@@ -1,0 +1,6 @@
+# An old Linux release with an SSH server, for the missing update checks.
+ARG BASE
+FROM ${BASE}
+COPY old.sh /lab/old.sh
+RUN sh /lab/old.sh build
+CMD ["sh", "/lab/old.sh"]

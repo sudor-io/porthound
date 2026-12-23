@@ -1,0 +1,205 @@
+# Databases and data stores.
+format: 1
+id: redis-no-auth
+info:
+  name: "Redis answers without a login"
+  severity: critical
+  safety: safe
+  description: "Anyone who can reach this port can read and change all data, and can often take over the machine."
+  fix: "Require a login, and limit which machines can connect."
+requires:
+  service: [redis]
+match: {"fact": "redis.no_auth", "equals": true}
+evidence: [redis.no_auth, service.version, redis.os]
+tests:
+  - { facts: {"redis.no_auth": true}, expect: fires }
+  - { facts: {"redis.no_auth": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: mongodb-no-auth
+info:
+  name: "MongoDB answers without a login"
+  severity: critical
+  safety: safe
+  description: "Anyone who can reach this port can list the databases, and probably read and change them."
+  fix: "Require a login, and limit which machines can connect."
+requires:
+  service: [mongodb]
+match: {"fact": "mongodb.no_auth", "equals": true}
+evidence: [mongodb.no_auth, mongodb.database_count, service.version]
+tests:
+  - { facts: {"mongodb.no_auth": true}, expect: fires }
+  - { facts: {"mongodb.no_auth": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: elasticsearch-no-auth
+info:
+  name: "Elasticsearch answers without a login"
+  severity: critical
+  safety: safe
+  description: "Anyone who can reach this port can list the indexes, and probably read and change them."
+  fix: "Require a login, and limit which machines can connect."
+requires:
+  service: [elasticsearch]
+match: {"fact": "elasticsearch.no_auth", "equals": true}
+evidence: [elasticsearch.no_auth, elasticsearch.cluster, elasticsearch.index_count]
+tests:
+  - { facts: {"elasticsearch.no_auth": true}, expect: fires }
+  - { facts: {"elasticsearch.no_auth": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: couchdb-no-auth
+info:
+  name: "CouchDB lists databases without a login"
+  severity: high
+  safety: safe
+  description: "Anyone who can reach this port can list the databases."
+  fix: "Require a login, and limit which machines can connect."
+requires:
+  service: [couchdb]
+match: {"fact": "couchdb.no_auth", "equals": true}
+evidence: [couchdb.no_auth]
+tests:
+  - { facts: {"couchdb.no_auth": true}, expect: fires }
+  - { facts: {"couchdb.no_auth": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: memcached-no-auth
+info:
+  name: "Memcached answers without a login"
+  severity: high
+  safety: safe
+  description: "Anyone who can reach this port can read and change cached data, which may include sessions."
+  fix: "Bind it to a private address and limit which machines can connect."
+requires:
+  service: [memcached]
+match: {"fact": "memcached.no_auth", "equals": true}
+evidence: [memcached.no_auth, service.version]
+tests:
+  - { facts: {"memcached.no_auth": true}, expect: fires }
+  - { facts: {"memcached.no_auth": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: memcached-udp-exposed
+info:
+  name: "Memcached answers over UDP"
+  severity: high
+  safety: safe
+  description: "Memcached over UDP can be abused to flood other networks with traffic."
+  fix: "Turn UDP off."
+requires:
+  service: [memcached-udp]
+match: {"fact": "net.public", "equals": true}
+evidence: [service.product, service.version]
+tests:
+  - { facts: {"net.public": true}, expect: fires }
+  - { facts: {"net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: postgresql-no-password
+info:
+  name: "PostgreSQL lets the main user in without a password"
+  severity: critical
+  safety: safe
+  description: "The 'postgres' administrator can connect from here with no password."
+  fix: "Replace 'trust' in pg_hba.conf with 'scram-sha-256'."
+requires:
+  service: [postgresql]
+match: {"fact": "postgresql.no_password", "equals": true}
+evidence: [postgresql.no_password, service.version]
+tests:
+  - { facts: {"postgresql.no_password": true}, expect: fires }
+  - { facts: {"postgresql.no_password": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: postgresql-weak-password-method
+info:
+  name: "PostgreSQL uses a weak password method"
+  severity: medium
+  safety: safe
+  description: "Passwords are sent in readable form or with an outdated method."
+  fix: "Use 'scram-sha-256'."
+requires:
+  service: [postgresql]
+match: {"any": [{"fact": "postgresql.auth_method", "equals": "cleartext"}, {"fact": "postgresql.auth_method", "equals": "md5"}]}
+evidence: [postgresql.auth_method, postgresql.tls]
+tests:
+  - { facts: {"postgresql.auth_method": "md5"}, expect: fires }
+  - { facts: {"postgresql.auth_method": "scram"}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: postgresql-no-tls
+info:
+  name: "PostgreSQL does not offer encryption"
+  severity: medium
+  safety: safe
+  description: "Data and logins travel without encryption."
+  fix: "Turn on TLS."
+requires:
+  service: [postgresql]
+match: {"fact": "postgresql.tls", "equals": false}
+evidence: [postgresql.tls]
+tests:
+  - { facts: {"postgresql.tls": false}, expect: fires }
+  - { facts: {"postgresql.tls": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: mysql-no-tls
+info:
+  name: "MySQL or MariaDB does not offer encryption"
+  severity: medium
+  safety: safe
+  description: "Data and logins travel without encryption."
+  fix: "Turn on TLS."
+requires:
+  service: [mysql]
+match: {"fact": "mysql.tls", "equals": false}
+evidence: [mysql.auth_plugin]
+tests:
+  - { facts: {"mysql.tls": false}, expect: fires }
+  - { facts: {"mysql.tls": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: mssql-encryption-not-required
+info:
+  name: "SQL Server does not require encryption"
+  severity: medium
+  safety: safe
+  description: "Data can travel without encryption, and a connection can be intercepted."
+  fix: "Turn on 'Force Encryption' with a trusted certificate."
+requires:
+  service: [mssql]
+match: {"fact": "mssql.encryption_required", "equals": false}
+evidence: [mssql.encryption_required, mssql.encryption]
+tests:
+  - { facts: {"mssql.encryption_required": false}, expect: fires }
+  - { facts: {"mssql.encryption_required": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: mssql-unsupported
+info:
+  name: "SQL Server version is no longer supported"
+  severity: high
+  safety: safe
+  certainty: likely
+  description: "This version no longer gets regular security updates."
+  fix: "Upgrade to a supported version."
+requires:
+  service: [mssql]
+match: {"fact": "mssql.unsupported", "equals": true}
+evidence: [mssql.unsupported, service.version]
+tests:
+  - { facts: {"mssql.unsupported": true}, expect: fires }
+  - { facts: {"mssql.unsupported": false}, expect: silent }
+  - { facts: {}, expect: unknown }

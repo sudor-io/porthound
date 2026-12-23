@@ -1,0 +1,256 @@
+# SSH, FTP, Telnet, VNC, NFS, rsync and X11.
+format: 1
+id: ssh-weak-key-exchange
+info:
+  name: "SSH offers weak key exchange methods"
+  severity: low
+  safety: safe
+  description: "These methods use SHA-1 or short keys."
+  fix: "Remove them from KexAlgorithms."
+requires:
+  service: [ssh]
+match: {"fact": "ssh.weak_kex", "not_empty": true}
+evidence: [ssh.weak_kex]
+tests:
+  - { facts: {"ssh.weak_kex": ["x"]}, expect: fires }
+  - { facts: {"ssh.weak_kex": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ssh-weak-ciphers
+info:
+  name: "SSH offers weak ciphers"
+  severity: medium
+  safety: safe
+  description: "These ciphers are outdated or broken."
+  fix: "Remove them from Ciphers."
+requires:
+  service: [ssh]
+match: {"fact": "ssh.weak_ciphers", "not_empty": true}
+evidence: [ssh.weak_ciphers]
+tests:
+  - { facts: {"ssh.weak_ciphers": ["x"]}, expect: fires }
+  - { facts: {"ssh.weak_ciphers": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ssh-weak-macs
+info:
+  name: "SSH offers weak integrity methods"
+  severity: low
+  safety: safe
+  description: "These methods are outdated."
+  fix: "Remove them from MACs."
+requires:
+  service: [ssh]
+match: {"fact": "ssh.weak_macs", "not_empty": true}
+evidence: [ssh.weak_macs]
+tests:
+  - { facts: {"ssh.weak_macs": ["x"]}, expect: fires }
+  - { facts: {"ssh.weak_macs": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ssh-weak-host-keys
+info:
+  name: "SSH offers weak host key types"
+  severity: low
+  safety: safe
+  description: "DSA keys and SHA-1 signatures are outdated."
+  fix: "Remove them from HostKeyAlgorithms."
+requires:
+  service: [ssh]
+match: {"fact": "ssh.weak_host_keys", "not_empty": true}
+evidence: [ssh.weak_host_keys]
+tests:
+  - { facts: {"ssh.weak_host_keys": ["x"]}, expect: fires }
+  - { facts: {"ssh.weak_host_keys": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ssh-password-login
+info:
+  name: "SSH on the internet accepts passwords"
+  severity: low
+  safety: safe
+  description: "Servers that accept passwords are attacked constantly with guessed logins."
+  fix: "Use keys only, and set PasswordAuthentication to no."
+requires:
+  service: [ssh]
+match: {"all": [{"fact": "ssh.password_login", "equals": true}, {"fact": "net.public", "equals": true}]}
+evidence: [ssh.password_login, ssh.auth_methods]
+tests:
+  - { facts: {"ssh.password_login": true, "net.public": true}, expect: fires }
+  - { facts: {"ssh.password_login": false}, expect: silent }
+  - { facts: {"ssh.password_login": true, "net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ssh-no-login
+info:
+  name: "SSH lets anyone in"
+  severity: critical
+  safety: safe
+  description: "The server accepted a made-up user with no password."
+  fix: "Turn this off at once and check the machine for signs of misuse."
+requires:
+  service: [ssh]
+match: {"fact": "ssh.no_login_needed", "equals": true}
+evidence: [ssh.no_login_needed]
+tests:
+  - { facts: {"ssh.no_login_needed": true}, expect: fires }
+  - { facts: {"ssh.no_login_needed": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ftp-anonymous
+info:
+  name: "FTP allows anonymous login"
+  severity: medium
+  safety: safe
+  description: "Anyone can log in. What they can read or write was not tested."
+  fix: "Turn off anonymous login unless the files are meant to be public."
+requires:
+  service: [ftp]
+match: {"fact": "ftp.anonymous", "equals": true}
+evidence: [ftp.anonymous, ftp.system]
+tests:
+  - { facts: {"ftp.anonymous": true}, expect: fires }
+  - { facts: {"ftp.anonymous": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ftp-no-tls
+info:
+  name: "FTP does not offer encryption"
+  severity: medium
+  safety: safe
+  description: "Passwords and files travel in readable form."
+  fix: "Use SFTP, or turn on FTPS."
+requires:
+  service: [ftp]
+match: {"fact": "ftp.tls", "equals": false}
+evidence: [ftp.tls]
+tests:
+  - { facts: {"ftp.tls": false}, expect: fires }
+  - { facts: {"ftp.tls": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: telnet-cleartext
+info:
+  name: "Telnet is in use"
+  severity: medium
+  safety: safe
+  description: "Telnet sends everything, including passwords, without encryption."
+  fix: "Turn Telnet off and use SSH."
+requires:
+  service: [telnet]
+match: {"fact": "service.tls", "equals": false}
+evidence: [service.banner]
+tests:
+  - { facts: {"service.tls": false}, expect: fires }
+  - { facts: {"service.tls": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: vnc-no-auth
+info:
+  name: "VNC needs no password"
+  severity: critical
+  safety: safe
+  description: "Anyone who can reach this port can see and probably control the screen."
+  fix: "Require authentication and tunnel VNC through SSH or a VPN."
+requires:
+  service: [vnc]
+match: {"fact": "vnc.no_auth", "equals": true}
+evidence: [vnc.no_auth, vnc.security_types]
+tests:
+  - { facts: {"vnc.no_auth": true}, expect: fires }
+  - { facts: {"vnc.no_auth": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: vnc-weak-auth
+info:
+  name: "VNC uses weak authentication"
+  severity: medium
+  safety: safe
+  description: "Classic VNC authentication uses at most eight characters of the password and does not encrypt the session."
+  fix: "Tunnel VNC through SSH or a VPN."
+requires:
+  service: [vnc]
+match: {"all": [{"fact": "vnc.classic_auth", "equals": true}, {"fact": "vnc.no_auth", "equals": false}]}
+evidence: [vnc.security_types]
+tests:
+  - { facts: {"vnc.classic_auth": true, "vnc.no_auth": false}, expect: fires }
+  - { facts: {"vnc.classic_auth": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: nfs-world-export
+info:
+  name: "NFS folder is shared with everyone"
+  severity: high
+  safety: safe
+  description: "Any machine that can reach this server may mount these folders."
+  fix: "Limit exports to named machines."
+requires:
+  service: [mountd]
+match: {"fact": "nfs.world_exports", "not_empty": true}
+evidence: [nfs.world_exports, nfs.exports]
+tests:
+  - { facts: {"nfs.world_exports": ["x"]}, expect: fires }
+  - { facts: {"nfs.world_exports": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: rsync-open-module
+info:
+  name: "rsync folder is open without a login"
+  severity: high
+  safety: safe
+  description: "Anyone can connect to these folders. Whether they can also write was not tested."
+  fix: "Set 'auth users' and 'hosts allow' for each module."
+requires:
+  service: [rsync]
+match: {"fact": "rsync.open_modules", "not_empty": true}
+evidence: [rsync.open_modules]
+tests:
+  - { facts: {"rsync.open_modules": ["x"]}, expect: fires }
+  - { facts: {"rsync.open_modules": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: rsync-module-list
+info:
+  name: "rsync folder list is readable without a login"
+  severity: low
+  safety: safe
+  description: "Anyone can see the names of the shared folders."
+  fix: "Set 'list = no'."
+requires:
+  service: [rsync]
+match: {"all": [{"fact": "rsync.modules", "not_empty": true}, {"fact": "rsync.open_modules", "not_empty": false}]}
+evidence: [rsync.modules]
+tests:
+  - { facts: {"rsync.modules": ["a"], "rsync.open_modules": []}, expect: fires }
+  - { facts: {"rsync.modules": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: x11-open-display
+info:
+  name: "X11 display is open to everyone"
+  severity: critical
+  safety: safe
+  description: "Anyone can watch the screen, record keys and control the session."
+  fix: "Turn off network access to X11."
+requires:
+  service: [x11]
+match: {"fact": "x11.open", "equals": true}
+evidence: [x11.open]
+tests:
+  - { facts: {"x11.open": true}, expect: fires }
+  - { facts: {"x11.open": false}, expect: silent }
+  - { facts: {}, expect: unknown }

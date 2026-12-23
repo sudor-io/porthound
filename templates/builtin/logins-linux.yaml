@@ -1,0 +1,161 @@
+format: 1
+id: linux-restart-needed
+info:
+  name: "Restart needed to use installed updates"
+  severity: medium
+  safety: safe
+  description: "Updates are installed, but the old kernel or libraries still run."
+  fix: "Restart the machine."
+requires:
+  service: [ssh]
+  login: linux
+match: {"any": [{"fact": "linux.newer_kernel_waiting", "equals": true}, {"fact": "linux.reboot_required", "equals": true}]}
+evidence: [linux.kernel, linux.newer_kernel_waiting, linux.reboot_required]
+tests:
+  - { facts: {"linux.newer_kernel_waiting": true}, expect: fires }
+  - { facts: {"linux.newer_kernel_waiting": false, "linux.reboot_required": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: linux-extra-root-user
+info:
+  name: "Another account has full root rights"
+  severity: high
+  safety: safe
+  description: "An account other than root has user ID 0. Attackers use this to keep access."
+  fix: "Find out who made this account. Remove it if nobody needs it."
+requires:
+  service: [ssh]
+  login: linux
+match: {"all": [{"fact": "linux.uid0_users", "not_empty": true}, {"not": {"fact": "linux.uid0_users", "equals": ["root"]}}]}
+evidence: [linux.uid0_users]
+tests:
+  - { facts: {"linux.uid0_users": ["root", "toor"]}, expect: fires }
+  - { facts: {"linux.uid0_users": ["root"]}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: linux-loose-file-rights
+info:
+  name: "Important files are open to every user"
+  severity: high
+  safety: safe
+  description: "Any local user can read or change these files. That can lead to full control of the machine."
+  fix: "Set the rights back to what the distribution ships."
+requires:
+  service: [ssh]
+  login: linux
+match: {"fact": "linux.loose_files", "not_empty": true}
+evidence: [linux.loose_files]
+tests:
+  - { facts: {"linux.loose_files": ["/etc/shadow (mode 644)"]}, expect: fires }
+  - { facts: {"linux.loose_files": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: linux-ssh-root-password
+info:
+  name: "SSH lets root log in with a password"
+  severity: medium
+  safety: safe
+  description: "Attackers can guess the root password over the network."
+  fix: "Set 'PermitRootLogin no' or 'prohibit-password' in sshd_config."
+requires:
+  service: [ssh]
+  login: linux
+match: {"fact": "linux.sshd_root_login", "equals": "yes"}
+evidence: [linux.sshd_root_login]
+tests:
+  - { facts: {"linux.sshd_root_login": "yes"}, expect: fires }
+  - { facts: {"linux.sshd_root_login": "without-password"}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: linux-ssh-empty-passwords
+info:
+  name: "SSH accepts accounts with an empty password"
+  severity: high
+  safety: safe
+  description: "An account without a password would be open to everyone."
+  fix: "Set 'PermitEmptyPasswords no' in sshd_config."
+requires:
+  service: [ssh]
+  login: linux
+match: {"fact": "linux.sshd_empty_passwords", "equals": true}
+evidence: [linux.sshd_empty_passwords]
+tests:
+  - { facts: {"linux.sshd_empty_passwords": true}, expect: fires }
+  - { facts: {"linux.sshd_empty_passwords": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: linux-aslr-off
+info:
+  name: "Memory address randomisation is not fully on"
+  severity: medium
+  safety: safe
+  description: "This makes flaws in programs much easier to use."
+  fix: "Set kernel.randomize_va_space = 2."
+requires:
+  service: [ssh]
+  login: linux
+match: {"fact": "linux.sysctl.kernel.randomize_va_space", "below": 2}
+evidence: [linux.sysctl.kernel.randomize_va_space]
+tests:
+  - { facts: {"linux.sysctl.kernel.randomize_va_space": 0}, expect: fires }
+  - { facts: {"linux.sysctl.kernel.randomize_va_space": 2}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: linux-hardlink-protection-off
+info:
+  name: "Hard link protection is off"
+  severity: low
+  safety: safe
+  description: "Local users can trick programs that run as root into changing other files."
+  fix: "Set fs.protected_hardlinks = 1."
+requires:
+  service: [ssh]
+  login: linux
+match: {"fact": "linux.sysctl.fs.protected_hardlinks", "below": 1}
+evidence: [linux.sysctl.fs.protected_hardlinks]
+tests:
+  - { facts: {"linux.sysctl.fs.protected_hardlinks": 0}, expect: fires }
+  - { facts: {"linux.sysctl.fs.protected_hardlinks": 1}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: linux-symlink-protection-off
+info:
+  name: "Symbolic link protection is off"
+  severity: low
+  safety: safe
+  description: "Local users can trick programs that run as root through shared folders such as /tmp."
+  fix: "Set fs.protected_symlinks = 1."
+requires:
+  service: [ssh]
+  login: linux
+match: {"fact": "linux.sysctl.fs.protected_symlinks", "below": 1}
+evidence: [linux.sysctl.fs.protected_symlinks]
+tests:
+  - { facts: {"linux.sysctl.fs.protected_symlinks": 0}, expect: fires }
+  - { facts: {"linux.sysctl.fs.protected_symlinks": 1}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: linux-setuid-core-dumps
+info:
+  name: "Privileged programs can write memory dumps"
+  severity: low
+  safety: safe
+  description: "Memory dumps from privileged programs can hold secrets that local users can read."
+  fix: "Set fs.suid_dumpable = 0."
+requires:
+  service: [ssh]
+  login: linux
+match: {"fact": "linux.sysctl.fs.suid_dumpable", "equals": 1}
+evidence: [linux.sysctl.fs.suid_dumpable]
+tests:
+  - { facts: {"linux.sysctl.fs.suid_dumpable": 1}, expect: fires }
+  - { facts: {"linux.sysctl.fs.suid_dumpable": 0}, expect: silent }
+  - { facts: {}, expect: unknown }

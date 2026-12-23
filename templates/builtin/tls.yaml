@@ -1,0 +1,145 @@
+# TLS on any service.
+format: 1
+id: tls-legacy-version
+info:
+  name: "Outdated TLS versions are accepted"
+  severity: medium
+  safety: safe
+  description: "SSL 3.0, TLS 1.0 and TLS 1.1 have known weaknesses and are no longer allowed by many standards."
+  fix: "Accept only TLS 1.2 and 1.3."
+requires:
+  service: [any]
+  tls: true
+match: {"fact": "tls.legacy_versions", "not_empty": true}
+evidence: [tls.legacy_versions, tls.versions]
+tests:
+  - { facts: {"tls.legacy_versions": ["x"]}, expect: fires }
+  - { facts: {"tls.legacy_versions": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: tls-weak-cipher
+info:
+  name: "Weak TLS ciphers are accepted"
+  severity: medium
+  safety: safe
+  description: "These ciphers can be broken, or give no protection at all."
+  fix: "Allow only modern AES-GCM or ChaCha20 ciphers."
+requires:
+  service: [any]
+  tls: true
+match: {"fact": "tls.weak_ciphers", "not_empty": true}
+evidence: [tls.weak_ciphers]
+tests:
+  - { facts: {"tls.weak_ciphers": ["x"]}, expect: fires }
+  - { facts: {"tls.weak_ciphers": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: tls-certificate-expired
+info:
+  name: "TLS certificate has expired"
+  severity: medium
+  safety: safe
+  description: "Clients cannot trust this certificate, and users learn to ignore warnings."
+  fix: "Renew the certificate and automate renewal."
+requires:
+  service: [any]
+  tls: true
+match: {"fact": "tls.cert_expired", "equals": true}
+evidence: [tls.cert_expired, tls.cert_subject, tls.cert_days_left]
+tests:
+  - { facts: {"tls.cert_expired": true}, expect: fires }
+  - { facts: {"tls.cert_expired": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: tls-certificate-expiring
+info:
+  name: "TLS certificate expires soon"
+  severity: low
+  safety: safe
+  description: "The certificate expires in less than 15 days."
+  fix: "Renew the certificate and automate renewal."
+requires:
+  service: [any]
+  tls: true
+match: {"all": [{"fact": "tls.cert_days_left", "at_least": 0}, {"fact": "tls.cert_days_left", "below": 15}]}
+evidence: [tls.cert_subject, tls.cert_days_left]
+tests:
+  - { facts: {"tls.cert_days_left": 3}, expect: fires }
+  - { facts: {"tls.cert_days_left": 80}, expect: silent }
+  - { facts: {"tls.cert_days_left": -2}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: tls-certificate-self-signed
+info:
+  name: "TLS certificate is self-signed"
+  severity: low
+  safety: safe
+  description: "Clients cannot tell this server from an impostor."
+  fix: "Use a certificate from an authority your clients trust."
+requires:
+  service: [any]
+  tls: true
+match: {"fact": "tls.cert_self_signed", "equals": true}
+evidence: [tls.cert_self_signed, tls.cert_subject]
+tests:
+  - { facts: {"tls.cert_self_signed": true}, expect: fires }
+  - { facts: {"tls.cert_self_signed": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: tls-certificate-weak-signature
+info:
+  name: "TLS certificate uses a broken signature method"
+  severity: medium
+  safety: safe
+  description: "MD5 and SHA-1 signatures can be forged."
+  fix: "Replace the certificate."
+requires:
+  service: [any]
+  tls: true
+match: {"fact": "tls.cert_weak_signature", "equals": true}
+evidence: [tls.cert_weak_signature]
+tests:
+  - { facts: {"tls.cert_weak_signature": true}, expect: fires }
+  - { facts: {"tls.cert_weak_signature": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: tls-certificate-short-key
+info:
+  name: "TLS certificate key is too short"
+  severity: medium
+  safety: safe
+  description: "RSA keys below 2048 bits are no longer considered safe."
+  fix: "Replace the certificate with a longer key."
+requires:
+  service: [any]
+  tls: true
+match: {"fact": "tls.cert_rsa_bits", "below": 2048}
+evidence: [tls.cert_rsa_bits]
+tests:
+  - { facts: {"tls.cert_rsa_bits": 1024}, expect: fires }
+  - { facts: {"tls.cert_rsa_bits": 2048}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: tls-certificate-wrong-name
+info:
+  name: "TLS certificate is for another name"
+  severity: low
+  safety: safe
+  description: "The certificate does not include the name that was scanned."
+  fix: "Use a certificate that includes this name."
+requires:
+  service: [http, elasticsearch, docker, smtp, imap, pop3, ldap, mqtt]
+  tls: true
+match: {"fact": "tls.cert_name_matches", "equals": false}
+evidence: [tls.cert_name_matches, tls.cert_names]
+tests:
+  - { facts: {"tls.cert_name_matches": false}, expect: fires }
+  - { facts: {"tls.cert_name_matches": true}, expect: silent }
+  - { facts: {}, expect: unknown }

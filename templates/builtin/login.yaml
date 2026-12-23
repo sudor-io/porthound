@@ -1,0 +1,137 @@
+format: 1
+id: default-login
+info:
+  name: "Service accepts a well-known default login"
+  severity: critical
+  safety: intrusive
+  description: "The service let PortHound in with a user name and password that everyone knows."
+  fix: "Change the password now, and check the system for misuse."
+requires:
+  service: [ssh, ftp, mysql, postgresql, redis, mqtt, vnc, http, couchdb, elasticsearch]
+match: {"fact": "default_login.found", "equals": true}
+evidence: [default_login.user, default_login.password_empty]
+tests:
+  - { facts: {"default_login.found": true}, expect: fires }
+  - { facts: {"default_login.found": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: os-unsupported
+info:
+  name: "Operating system no longer gets free security updates"
+  severity: high
+  safety: safe
+  description: "New flaws in this system stay open unless you pay for extended support."
+  fix: "Upgrade to a supported version, or confirm that you have extended support."
+requires:
+  service: [ssh, smb]
+  login: linux
+match: {"fact": "os.unsupported", "equals": true}
+evidence: [os.unsupported, os.end_of_updates, linux.name, windows.product]
+tests:
+  - { facts: {"os.unsupported": true}, expect: fires }
+  - { facts: {"os.unsupported": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: os-unsupported-windows
+info:
+  name: "Windows version no longer gets free security updates"
+  severity: high
+  safety: safe
+  description: "New flaws in this system stay open unless you pay for extended support."
+  fix: "Upgrade to a supported version, or confirm that you have extended support."
+requires:
+  service: [ssh, smb]
+  login: windows
+match: {"fact": "os.unsupported", "equals": true}
+evidence: [os.unsupported, os.end_of_updates, windows.product]
+tests:
+  - { facts: {"os.unsupported": true}, expect: fires }
+  - { facts: {"os.unsupported": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: smb-ms17-010
+info:
+  name: "Windows misses the MS17-010 update (EternalBlue)"
+  severity: critical
+  safety: safe
+  description: "Anyone who can reach this port can take over the machine. WannaCry and NotPetya spread through this flaw."
+  fix: "Install the MS17-010 update now, and turn off SMB 1."
+requires:
+  service: [smb]
+match: {"fact": "smb.ms17_010", "equals": true}
+evidence: [smb.ms17_010]
+tests:
+  - { facts: {"smb.ms17_010": true}, expect: fires }
+  - { facts: {"smb.ms17_010": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: smb-null-accounts
+info:
+  name: "Accounts can be listed without a login"
+  severity: medium
+  safety: safe
+  description: "Anyone can read the list of accounts and the password rules. That makes password guessing much easier."
+  fix: "Set 'Network access: Do not allow anonymous enumeration of SAM accounts' to Enabled."
+requires:
+  service: [smb]
+match: {"fact": "smb.null_accounts_readable", "equals": true}
+evidence: [smb.null_accounts_readable, smb.null_user_count, windows.min_password_length, windows.lockout_threshold]
+tests:
+  - { facts: {"smb.null_accounts_readable": true}, expect: fires }
+  - { facts: {"smb.null_accounts_readable": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: kerberos-user-names
+info:
+  name: "User names can be confirmed through Kerberos"
+  severity: low
+  safety: safe
+  description: "The server answers differently for names that exist. Every Active Directory does this."
+  fix: "Watch for many Kerberos requests from one address. Use long passwords."
+requires:
+  service: [kerberos]
+match: {"all": [{"fact": "kerberos.names_tested", "at_least": 1}, {"fact": "kerberos.users_found", "not_empty": true}]}
+evidence: [kerberos.names_tested, kerberos.users_found]
+tests:
+  - { facts: {"kerberos.names_tested": 2, "kerberos.users_found": ["a"]}, expect: fires }
+  - { facts: {"kerberos.names_tested": 2, "kerberos.users_found": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: kerberos-no-preauth
+info:
+  name: "Accounts give out password material without a login"
+  severity: high
+  safety: safe
+  description: "Anyone can ask for a ticket for these accounts and guess the password offline."
+  fix: "Turn off 'Do not require Kerberos preauthentication' on these accounts."
+requires:
+  service: [kerberos]
+match: {"fact": "kerberos.no_password_users", "not_empty": true}
+evidence: [kerberos.no_password_users]
+tests:
+  - { facts: {"kerberos.no_password_users": ["a"]}, expect: fires }
+  - { facts: {"kerberos.no_password_users": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: kerberos-rc4
+info:
+  name: "Kerberos still accepts RC4"
+  severity: medium
+  safety: safe
+  description: "Tickets with RC4 are much easier to crack than those with AES."
+  fix: "Set the allowed Kerberos encryption types to AES only through Group Policy."
+requires:
+  service: [kerberos]
+match: {"fact": "kerberos.rc4", "equals": true}
+evidence: [kerberos.rc4]
+tests:
+  - { facts: {"kerberos.rc4": true}, expect: fires }
+  - { facts: {"kerberos.rc4": false}, expect: silent }
+  - { facts: {}, expect: unknown }

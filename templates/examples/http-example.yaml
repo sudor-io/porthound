@@ -1,0 +1,58 @@
+# Sends one web request and looks at the answer.
+format: 1
+id: example-nginx-status-page
+info:
+  name: Server status page is public
+  severity: low
+  safety: safe
+  description: The status page shows how busy the server is.
+  fix: Allow the page only from your monitoring system.
+requires:
+  service: [http]
+steps:
+  - !http { id: page, path: /nginx_status }
+match:
+  all:
+    - { fact: page.status, equals: 200 }
+    - { fact: page.body, contains: "Active connections" }
+evidence: [page.status]
+tests:
+  - { facts: { page.status: 200, page.body: "Active connections: 1" }, expect: fires }
+  - { facts: { page.status: 404, page.body: "" }, expect: silent }
+---
+# LDAP and raw TCP steps.
+format: 1
+id: example-ldap-users
+info:
+  name: User accounts can be listed without a login
+  severity: high
+  safety: safe
+  description: Anyone can list user accounts in the directory.
+  fix: Deny anonymous read access.
+requires:
+  service: [ldap]
+steps:
+  - !ldap { id: users, base: "{{ldap.default_naming_context}}", filter: "(objectClass=person)", limit: 5 }
+match: { fact: users.count, at_least: 1 }
+evidence: [users.names]
+tests:
+  - { facts: { users.count: 2 }, expect: fires }
+  - { facts: { users.count: 0 }, expect: silent }
+---
+format: 1
+id: example-memcached-stats
+info:
+  name: Memcached shows its statistics
+  severity: info
+  safety: safe
+  description: Shows a raw request and reply.
+  fix: Limit access to the port.
+requires:
+  service: [memcached]
+steps:
+  - !tcp { id: stats, send: "stats\r\n" }
+match: { fact: stats.text, matches: 'STAT pid \d+' }
+evidence: [stats.length]
+tests:
+  - { facts: { stats.text: "STAT pid 12" }, expect: fires }
+  - { facts: { stats.text: "ERROR" }, expect: silent }

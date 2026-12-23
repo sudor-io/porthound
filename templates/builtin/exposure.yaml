@@ -1,0 +1,136 @@
+# Services that should not be reachable from the internet.
+format: 1
+id: exposed-database
+info:
+  name: "Database reachable from the internet"
+  severity: medium
+  safety: safe
+  description: "A database should not accept connections from the whole internet, even when it asks for a login. It can be attacked with password guessing and with flaws that need no login."
+  fix: "Allow access only from the machines that need it, or through a VPN."
+requires:
+  service: [mssql, mysql, postgresql, oracle, mongodb, redis, memcached, elasticsearch, couchdb, mssql-browser]
+match: {"fact": "net.public", "equals": true}
+evidence: [service.product, service.version]
+tests:
+  - { facts: {"net.public": true}, expect: fires }
+  - { facts: {"net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: exposed-windows-service
+info:
+  name: "Windows file or RPC service reachable from the internet"
+  severity: high
+  safety: safe
+  description: "These services are meant for internal networks and have a long history of serious remote flaws."
+  fix: "Block ports 135, 137-139 and 445 at the network edge."
+requires:
+  service: [smb, msrpc, netbios]
+match: {"fact": "net.public", "equals": true}
+evidence: [service.product, service.version]
+tests:
+  - { facts: {"net.public": true}, expect: fires }
+  - { facts: {"net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: exposed-remote-access
+info:
+  name: "Remote desktop reachable from the internet"
+  severity: medium
+  safety: safe
+  description: "Remote control services on the internet are a common way in, through stolen or guessed passwords."
+  fix: "Allow access only from the machines that need it, or through a VPN."
+requires:
+  service: [rdp, vnc, x11, winrm]
+match: {"fact": "net.public", "equals": true}
+evidence: [service.product, service.version]
+tests:
+  - { facts: {"net.public": true}, expect: fires }
+  - { facts: {"net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: exposed-directory
+info:
+  name: "Directory service reachable from the internet"
+  severity: medium
+  safety: safe
+  description: "A directory service lets attackers collect information and test passwords."
+  fix: "Allow access only from the machines that need it, or through a VPN."
+requires:
+  service: [ldap, kerberos]
+match: {"fact": "net.public", "equals": true}
+evidence: [service.product, service.version]
+tests:
+  - { facts: {"net.public": true}, expect: fires }
+  - { facts: {"net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: exposed-file-service
+info:
+  name: "File service reachable from the internet"
+  severity: medium
+  safety: safe
+  description: "These services have little or no protection of their own and are meant for trusted networks."
+  fix: "Allow access only from the machines that need it, or through a VPN."
+requires:
+  service: [nfs, mountd, rpcbind, rsync]
+match: {"fact": "net.public", "equals": true}
+evidence: [service.product, service.version]
+tests:
+  - { facts: {"net.public": true}, expect: fires }
+  - { facts: {"net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: exposed-management
+info:
+  name: "Management service reachable from the internet"
+  severity: high
+  safety: safe
+  description: "This service controls or describes the machine itself and is not meant for the internet."
+  fix: "Allow access only from the machines that need it, or through a VPN."
+requires:
+  service: [docker, ipmi, snmp]
+match: {"fact": "net.public", "equals": true}
+evidence: [service.product, service.version]
+tests:
+  - { facts: {"net.public": true}, expect: fires }
+  - { facts: {"net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: exposed-telnet
+info:
+  name: "Telnet reachable from the internet"
+  severity: high
+  safety: safe
+  description: "Telnet sends everything, including passwords, without encryption."
+  fix: "Turn Telnet off and use SSH."
+requires:
+  service: [telnet]
+match: {"fact": "net.public", "equals": true}
+evidence: [service.product, service.version]
+tests:
+  - { facts: {"net.public": true}, expect: fires }
+  - { facts: {"net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: version-disclosure
+info:
+  name: "Service announces its exact version"
+  severity: info
+  safety: safe
+  description: "An attacker can use the version to look up known flaws. This matters less than keeping the software up to date."
+  fix: "Hide the version where the software allows it."
+requires:
+  service: [any]
+match: {"fact": "service.version", "matches": "\\d+\\.\\d+"}
+evidence: [service.product, service.version]
+tests:
+  - { facts: {"service.version": "9.6p1"}, expect: fires }
+  - { facts: {"service.version": "9"}, expect: silent }
+  - { facts: {}, expect: unknown }

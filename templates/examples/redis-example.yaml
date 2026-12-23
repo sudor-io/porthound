@@ -1,0 +1,25 @@
+# An example of a check you can add without changing PortHound.
+# Test it:  porthound templates test templates/examples
+# Use it:   porthound scan 10.0.0.5:6379 --templates templates/examples
+format: 1
+id: example-redis-old-version
+info:
+  name: Redis is older than our company minimum
+  severity: medium
+  safety: safe
+  description: Our policy asks for Redis 7.2 or newer.
+  fix: Upgrade Redis.
+requires:
+  service: [redis]
+steps:
+  - !redis { id: info, command: [INFO, server] }
+match:
+  all:
+    - { fact: info.ok, equals: true }
+    - { fact: service.version, matches: '^\d' }
+    - { fact: service.version, version_below: "7.2" }
+evidence: [service.version]
+tests:
+  - { facts: { info.ok: true, service.version: "6.2.1" }, expect: fires }
+  - { facts: { info.ok: true, service.version: "8.0.2" }, expect: silent }
+  - { facts: { info.ok: false }, expect: silent }

@@ -1,0 +1,205 @@
+# DNS, mail, SNMP, IPMI, Docker, MQTT and RPC.
+format: 1
+id: docker-api-open
+info:
+  name: "Docker API works without a login"
+  severity: critical
+  safety: safe
+  description: "Anyone who can reach this port can start containers, which normally means full control of the machine."
+  fix: "Turn off the network listener, or require client certificates."
+requires:
+  service: [docker]
+match: {"fact": "docker.no_auth", "equals": true}
+evidence: [docker.no_auth, docker.version, docker.os]
+tests:
+  - { facts: {"docker.no_auth": true}, expect: fires }
+  - { facts: {"docker.no_auth": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: dns-zone-transfer
+info:
+  name: "DNS server gives out a whole zone"
+  severity: medium
+  safety: safe
+  description: "Anyone can download every name in these zones."
+  fix: "Allow zone transfers only to your secondary servers."
+requires:
+  service: [dns]
+match: {"fact": "dns.transfer_zones", "not_empty": true}
+evidence: [dns.transfer_zones]
+tests:
+  - { facts: {"dns.transfer_zones": ["x"]}, expect: fires }
+  - { facts: {"dns.transfer_zones": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: dns-open-recursion
+info:
+  name: "DNS server answers for everyone"
+  severity: medium
+  safety: safe
+  description: "This server can be abused to flood others with traffic, and it is easier to poison."
+  fix: "Allow recursion only for your own networks."
+requires:
+  service: [dns]
+match: {"all": [{"fact": "dns.recursion", "equals": true}, {"fact": "net.public", "equals": true}]}
+evidence: [dns.recursion]
+tests:
+  - { facts: {"dns.recursion": true, "net.public": true}, expect: fires }
+  - { facts: {"dns.recursion": false}, expect: silent }
+  - { facts: {"dns.recursion": true, "net.public": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: smtp-login-without-tls
+info:
+  name: "Mail server offers login without encryption"
+  severity: medium
+  safety: safe
+  description: "Passwords can be sent in readable form."
+  fix: "Offer login only after STARTTLS."
+requires:
+  service: [smtp]
+match: {"fact": "smtp.auth_without_tls", "equals": true}
+evidence: [smtp.auth_without_tls, smtp.extensions]
+tests:
+  - { facts: {"smtp.auth_without_tls": true}, expect: fires }
+  - { facts: {"smtp.auth_without_tls": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: smtp-no-starttls
+info:
+  name: "Mail server does not offer encryption"
+  severity: low
+  safety: safe
+  description: "Mail to this server travels in readable form."
+  fix: "Turn on STARTTLS."
+requires:
+  service: [smtp]
+match: {"fact": "smtp.starttls", "equals": false}
+evidence: [smtp.starttls]
+tests:
+  - { facts: {"smtp.starttls": false}, expect: fires }
+  - { facts: {"smtp.starttls": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: smtp-user-enumeration
+info:
+  name: "Mail server confirms user names"
+  severity: low
+  safety: safe
+  description: "The VRFY command shows which mailboxes exist."
+  fix: "Turn VRFY off."
+requires:
+  service: [smtp]
+match: {"fact": "smtp.vrfy", "equals": true}
+evidence: [smtp.vrfy]
+tests:
+  - { facts: {"smtp.vrfy": true}, expect: fires }
+  - { facts: {"smtp.vrfy": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: mail-login-without-tls
+info:
+  name: "Mailbox server offers login without encryption"
+  severity: medium
+  safety: safe
+  description: "Passwords can be sent in readable form."
+  fix: "Refuse logins until the connection is encrypted."
+requires:
+  service: [imap, pop3]
+match: {"fact": "mail.login_without_tls", "equals": true}
+evidence: [mail.login_without_tls]
+tests:
+  - { facts: {"mail.login_without_tls": true}, expect: fires }
+  - { facts: {"mail.login_without_tls": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: snmp-default-community
+info:
+  name: "SNMP accepts a default password"
+  severity: high
+  safety: intrusive
+  description: "Anyone can read details of the machine and its network, and 'private' often allows changes."
+  fix: "Use SNMPv3, or change the community strings."
+requires:
+  service: [snmp]
+match: {"fact": "snmp.default_communities", "not_empty": true}
+evidence: [snmp.default_communities, snmp.description]
+tests:
+  - { facts: {"snmp.default_communities": ["x"]}, expect: fires }
+  - { facts: {"snmp.default_communities": []}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ipmi-cipher-zero
+info:
+  name: "IPMI accepts sessions without authentication"
+  severity: critical
+  safety: safe
+  description: "With cipher 0, anyone who knows a user name can control the machine without its password."
+  fix: "Turn off cipher 0 and move IPMI to a separate network."
+requires:
+  service: [ipmi]
+match: {"fact": "ipmi.cipher_zero", "equals": true}
+evidence: [ipmi.cipher_zero]
+tests:
+  - { facts: {"ipmi.cipher_zero": true}, expect: fires }
+  - { facts: {"ipmi.cipher_zero": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ipmi-anonymous
+info:
+  name: "IPMI has an anonymous account"
+  severity: high
+  safety: safe
+  description: "The controller reports that an account without a name is enabled."
+  fix: "Turn off anonymous accounts."
+requires:
+  service: [ipmi]
+match: {"fact": "ipmi.anonymous", "equals": true}
+evidence: [ipmi.anonymous, ipmi.v2]
+tests:
+  - { facts: {"ipmi.anonymous": true}, expect: fires }
+  - { facts: {"ipmi.anonymous": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: mqtt-anonymous
+info:
+  name: "MQTT accepts anonymous clients"
+  severity: high
+  safety: safe
+  description: "Anyone can connect, and may be able to read or send messages."
+  fix: "Require a login and set topic permissions."
+requires:
+  service: [mqtt]
+match: {"fact": "mqtt.anonymous", "equals": true}
+evidence: [mqtt.anonymous]
+tests:
+  - { facts: {"mqtt.anonymous": true}, expect: fires }
+  - { facts: {"mqtt.anonymous": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: rpcbind-program-list
+info:
+  name: "RPC service list is readable without a login"
+  severity: low
+  safety: safe
+  description: "Anyone can see which RPC services run and on which ports."
+  fix: "Limit who can reach port 111."
+requires:
+  service: [rpcbind]
+match: {"fact": "rpcbind.programs", "not_empty": true}
+evidence: [rpcbind.programs]
+tests:
+  - { facts: {"rpcbind.programs": ["x"]}, expect: fires }
+  - { facts: {"rpcbind.programs": []}, expect: silent }
+  - { facts: {}, expect: unknown }

@@ -1,0 +1,415 @@
+format: 1
+id: windows-lsa-protection-off
+info:
+  name: "Protection for login secrets is off"
+  severity: low
+  safety: safe
+  description: "Malware with administrator rights can read passwords from memory."
+  fix: "Set RunAsPPL to 1 under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa, then restart."
+requires:
+  service: [smb, ssh]
+  login: windows
+match: {"fact": "windows.setting.lsa_protection", "below": 1}
+evidence: [windows.setting.lsa_protection]
+tests:
+  - { facts: {"windows.setting.lsa_protection": -1}, expect: fires }
+  - { facts: {"windows.setting.lsa_protection": 1}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-wdigest-on
+info:
+  name: "Windows keeps readable passwords in memory"
+  severity: high
+  safety: safe
+  description: "WDigest stores the passwords of logged-in users so that malware can read them."
+  fix: "Set UseLogonCredential to 0 or delete it."
+requires:
+  service: [smb, ssh]
+  login: windows
+match: {"fact": "windows.setting.wdigest", "equals": 1}
+evidence: [windows.setting.wdigest]
+tests:
+  - { facts: {"windows.setting.wdigest": 1}, expect: fires }
+  - { facts: {"windows.setting.wdigest": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-old-lm-login
+info:
+  name: "Old LM or NTLMv1 logins are allowed"
+  severity: high
+  safety: safe
+  description: "Captured logins of these types can be cracked in hours."
+  fix: "Set 'LAN Manager authentication level' to 'Send NTLMv2 response only. Refuse LM & NTLM'."
+requires:
+  service: [smb, ssh]
+  login: windows
+match: {"all": [{"fact": "windows.setting.lm_level", "at_least": 0}, {"fact": "windows.setting.lm_level", "below": 3}]}
+evidence: [windows.setting.lm_level]
+tests:
+  - { facts: {"windows.setting.lm_level": 1}, expect: fires }
+  - { facts: {"windows.setting.lm_level": 5}, expect: silent }
+  - { facts: {"windows.setting.lm_level": -1}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-auto-logon
+info:
+  name: "Windows logs in by itself at startup"
+  severity: medium
+  safety: safe
+  description: "The password for this account is stored in the registry, where users can read it."
+  fix: "Turn off automatic logon, and change that password."
+requires:
+  service: [smb, ssh]
+  login: windows
+match: {"fact": "windows.setting.auto_logon", "equals": 1}
+evidence: [windows.setting.auto_logon]
+tests:
+  - { facts: {"windows.setting.auto_logon": 1}, expect: fires }
+  - { facts: {"windows.setting.auto_logon": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-uac-off
+info:
+  name: "User Account Control is off"
+  severity: medium
+  safety: safe
+  description: "Every program that an administrator starts gets full rights without asking."
+  fix: "Set EnableLUA to 1, then restart."
+requires:
+  service: [smb, ssh]
+  login: windows
+match: {"fact": "windows.setting.uac", "equals": 0}
+evidence: [windows.setting.uac]
+tests:
+  - { facts: {"windows.setting.uac": 0}, expect: fires }
+  - { facts: {"windows.setting.uac": 1}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-installer-elevated
+info:
+  name: "Any user can install programs with full rights"
+  severity: high
+  safety: safe
+  description: "A normal user can take over the machine with a prepared installer."
+  fix: "Turn off 'Always install with elevated privileges' in Group Policy."
+requires:
+  service: [smb, ssh]
+  login: windows
+match: {"fact": "windows.setting.install_elevated", "equals": 1}
+evidence: [windows.setting.install_elevated]
+tests:
+  - { facts: {"windows.setting.install_elevated": 1}, expect: fires }
+  - { facts: {"windows.setting.install_elevated": -1}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-remote-local-admin
+info:
+  name: "Local administrator accounts work over the network"
+  severity: medium
+  safety: safe
+  description: "If machines share a local administrator password, one stolen hash opens all of them."
+  fix: "Remove LocalAccountTokenFilterPolicy or set it to 0. Use Windows LAPS."
+requires:
+  service: [smb, ssh]
+  login: windows
+match: {"fact": "windows.setting.remote_local_admin", "equals": 1}
+evidence: [windows.setting.remote_local_admin]
+tests:
+  - { facts: {"windows.setting.remote_local_admin": 1}, expect: fires }
+  - { facts: {"windows.setting.remote_local_admin": -1}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-llmnr-on
+info:
+  name: "LLMNR name lookup is on"
+  severity: low
+  safety: safe
+  description: "Attackers on the same network can answer these lookups and capture logins."
+  fix: "Turn on 'Turn off multicast name resolution' in Group Policy."
+requires:
+  service: [smb, ssh]
+  login: windows
+match: {"not": {"fact": "windows.setting.llmnr", "equals": 0}}
+evidence: [windows.setting.llmnr]
+tests:
+  - { facts: {"windows.setting.llmnr": -1}, expect: fires }
+  - { facts: {"windows.setting.llmnr": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-printer-drivers
+info:
+  name: "Normal users can install printer drivers"
+  severity: high
+  safety: safe
+  description: "This leaves part of the PrintNightmare flaw open, which gives full control."
+  fix: "Set RestrictDriverInstallationToAdministrators to 1."
+requires:
+  service: [smb, ssh]
+  login: windows
+match: {"fact": "windows.setting.printer_driver_admin_only", "equals": 0}
+evidence: [windows.setting.printer_driver_admin_only]
+tests:
+  - { facts: {"windows.setting.printer_driver_admin_only": 0}, expect: fires }
+  - { facts: {"windows.setting.printer_driver_admin_only": -1}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-short-passwords
+info:
+  name: "Short passwords are allowed"
+  severity: medium
+  safety: safe
+  description: "Passwords under 8 characters are easy to guess or crack."
+  fix: "Set the minimum password length to 14 or more."
+requires:
+  service: [smb]
+  login: windows
+match: {"fact": "windows.min_password_length", "below": 8}
+evidence: [windows.min_password_length, windows.password_complexity]
+tests:
+  - { facts: {"windows.min_password_length": 0}, expect: fires }
+  - { facts: {"windows.min_password_length": 14}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-no-lockout
+info:
+  name: "Accounts are never locked after wrong passwords"
+  severity: medium
+  safety: safe
+  description: "Attackers can guess passwords without limit."
+  fix: "Set an account lockout threshold, for example 10 tries."
+requires:
+  service: [smb]
+  login: windows
+match: {"fact": "windows.lockout_threshold", "equals": 0}
+evidence: [windows.lockout_threshold]
+tests:
+  - { facts: {"windows.lockout_threshold": 0}, expect: fires }
+  - { facts: {"windows.lockout_threshold": 10}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-no-preauth-accounts
+info:
+  name: "Domain accounts give out password material without a login"
+  severity: high
+  safety: safe
+  description: "Anyone on the network can ask for a ticket for these accounts and guess the password offline."
+  fix: "Turn off 'Do not require Kerberos preauthentication' on these accounts."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.no_preauth_accounts", "at_least": 1}
+evidence: [ad.no_preauth_accounts]
+tests:
+  - { facts: {"ad.no_preauth_accounts": 3}, expect: fires }
+  - { facts: {"ad.no_preauth_accounts": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-service-accounts
+info:
+  name: "User accounts with a service name can be attacked offline"
+  severity: medium
+  safety: safe
+  description: "Any domain user can get a ticket for these accounts and guess the password offline."
+  fix: "Use group managed service accounts, or passwords of 25 characters or more."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.accounts_with_service_name", "at_least": 1}
+evidence: [ad.accounts_with_service_name]
+tests:
+  - { facts: {"ad.accounts_with_service_name": 3}, expect: fires }
+  - { facts: {"ad.accounts_with_service_name": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-password-not-required
+info:
+  name: "Accounts may have an empty password"
+  severity: high
+  safety: safe
+  description: "These accounts are marked so that they do not need a password."
+  fix: "Clear the 'password not required' flag and set a password."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.password_not_required", "at_least": 1}
+evidence: [ad.password_not_required]
+tests:
+  - { facts: {"ad.password_not_required": 3}, expect: fires }
+  - { facts: {"ad.password_not_required": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-reversible-passwords
+info:
+  name: "Accounts store a readable password"
+  severity: high
+  safety: safe
+  description: "The domain stores these passwords so that they can be turned back into plain text."
+  fix: "Turn off 'Store password using reversible encryption' and change these passwords."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.reversible_passwords", "at_least": 1}
+evidence: [ad.reversible_passwords]
+tests:
+  - { facts: {"ad.reversible_passwords": 3}, expect: fires }
+  - { facts: {"ad.reversible_passwords": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-unconstrained-delegation
+info:
+  name: "Systems can act as any user who connects to them"
+  severity: high
+  safety: safe
+  description: "An attacker who controls one of these can take over the accounts of its visitors, even administrators."
+  fix: "Use constrained delegation. Mark administrators as 'sensitive and cannot be delegated'."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.unconstrained_delegation", "at_least": 1}
+evidence: [ad.unconstrained_delegation]
+tests:
+  - { facts: {"ad.unconstrained_delegation": 3}, expect: fires }
+  - { facts: {"ad.unconstrained_delegation": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-password-never-expires
+info:
+  name: "Accounts have passwords that never expire"
+  severity: low
+  safety: safe
+  description: "Old passwords are more likely to have leaked."
+  fix: "Review these accounts. Use managed service accounts where you can."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.password_never_expires", "at_least": 1}
+evidence: [ad.password_never_expires]
+tests:
+  - { facts: {"ad.password_never_expires": 3}, expect: fires }
+  - { facts: {"ad.password_never_expires": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-machine-quota
+info:
+  name: "Every user can add computers to the domain"
+  severity: medium
+  safety: safe
+  description: "Attackers use this to get a computer account for further attacks."
+  fix: "Set ms-DS-MachineAccountQuota to 0."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.machine_account_quota", "at_least": 1}
+evidence: [ad.machine_account_quota]
+tests:
+  - { facts: {"ad.machine_account_quota": 10}, expect: fires }
+  - { facts: {"ad.machine_account_quota": 0}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-old-krbtgt-password
+info:
+  name: "The key that signs all domain logins is old"
+  severity: medium
+  safety: safe
+  description: "Anyone who ever stole this key can still make logins for any account."
+  fix: "Change the krbtgt password twice, with at least 10 hours between."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.krbtgt_password_age_days", "at_least": 365}
+evidence: [ad.krbtgt_password_age_days]
+tests:
+  - { facts: {"ad.krbtgt_password_age_days": 2000}, expect: fires }
+  - { facts: {"ad.krbtgt_password_age_days": 90}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-many-domain-admins
+info:
+  name: "Many accounts have full control of the domain"
+  severity: medium
+  safety: safe
+  description: "Each of these accounts is a way to take over everything."
+  fix: "Keep this group to a few accounts, and use them only for domain work."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.domain_admins", "at_least": 10}
+evidence: [ad.domain_admins]
+tests:
+  - { facts: {"ad.domain_admins": 25}, expect: fires }
+  - { facts: {"ad.domain_admins": 3}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-weak-password-rules
+info:
+  name: "The domain allows weak passwords"
+  severity: medium
+  safety: safe
+  description: "Passwords under 8 characters are easy to guess or crack."
+  fix: "Set the minimum password length to 14 or more."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.min_password_length", "below": 8}
+evidence: [ad.min_password_length, ad.password_complexity]
+tests:
+  - { facts: {"ad.min_password_length": 7}, expect: fires }
+  - { facts: {"ad.min_password_length": 14}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-no-lockout
+info:
+  name: "Domain accounts are never locked after wrong passwords"
+  severity: medium
+  safety: safe
+  description: "Attackers can guess passwords without limit."
+  fix: "Set an account lockout threshold, for example 10 tries."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.lockout_threshold", "equals": 0}
+evidence: [ad.lockout_threshold]
+tests:
+  - { facts: {"ad.lockout_threshold": 0}, expect: fires }
+  - { facts: {"ad.lockout_threshold": 10}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ad-risky-certificate-templates
+info:
+  name: "Certificates can be requested in another user's name"
+  severity: high
+  safety: safe
+  certainty: possible
+  description: "If normal users may enrol, they can become domain administrator. PortHound does not read the enrolment rights, so check them."
+  fix: "Turn off 'Supply in the request' on these templates, or require approval."
+requires:
+  service: [ldap]
+  login: domain
+match: {"fact": "ad.risky_certificate_templates", "not_empty": true}
+evidence: [ad.risky_certificate_templates]
+tests:
+  - { facts: {"ad.risky_certificate_templates": ["Web"]}, expect: fires }
+  - { facts: {"ad.risky_certificate_templates": []}, expect: silent }
+  - { facts: {}, expect: unknown }

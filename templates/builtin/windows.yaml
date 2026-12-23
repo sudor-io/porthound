@@ -1,0 +1,190 @@
+# SMB, LDAP, RDP, MSRPC and WinRM.
+format: 1
+id: smb-v1-enabled
+info:
+  name: "SMB version 1 is enabled"
+  severity: high
+  safety: safe
+  description: "SMBv1 is obsolete and was used by worms such as WannaCry."
+  fix: "Turn SMBv1 off."
+  references: ["https://learn.microsoft.com/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3"]
+requires:
+  service: [smb]
+match: {"fact": "smb.v1_enabled", "equals": true}
+evidence: [smb.v1_enabled, smb.dialects]
+tests:
+  - { facts: {"smb.v1_enabled": true}, expect: fires }
+  - { facts: {"smb.v1_enabled": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: smb-signing-not-required
+info:
+  name: "SMB signing is not required"
+  severity: medium
+  safety: safe
+  description: "Without required signing, an attacker inside the network can relay another user's login to this server."
+  fix: "Require SMB signing."
+requires:
+  service: [smb]
+match: {"fact": "smb.signing_required", "equals": false}
+evidence: [smb.signing_required, smb.dialects, windows.computer, windows.dns_domain]
+tests:
+  - { facts: {"smb.signing_required": false}, expect: fires }
+  - { facts: {"smb.signing_required": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: smb-null-session
+info:
+  name: "SMB accepts anonymous sessions"
+  severity: info
+  safety: safe
+  description: "The server lets anyone open a session without a name or password. This server refused to show its shares to that session. Windows accepts such sessions by default."
+  fix: "Restrict anonymous access."
+requires:
+  service: [smb]
+match: {"all": [{"fact": "smb.null_session", "equals": true}, {"fact": "smb.null_shares_listed", "equals": false}]}
+evidence: [smb.guest, windows.computer]
+tests:
+  - { facts: {"smb.null_session": true, "smb.null_shares_listed": false}, expect: fires }
+  - { facts: {"smb.null_session": false}, expect: silent }
+  - { facts: {"smb.null_session": true, "smb.null_shares_listed": true, "smb.shares": ["a"]}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: smb-anonymous-shares
+info:
+  name: "SMB share list is readable without a login"
+  severity: medium
+  safety: safe
+  description: "Anyone can list the shared folders. Their names help an attacker plan further steps."
+  fix: "Restrict anonymous access to shares and named pipes."
+requires:
+  service: [smb]
+match: {"all": [{"fact": "smb.null_session", "equals": true}, {"fact": "smb.null_shares_listed", "equals": true}, {"fact": "smb.shares", "not_empty": true}]}
+evidence: [smb.shares, windows.computer]
+tests:
+  - { facts: {"smb.null_session": true, "smb.null_shares_listed": true, "smb.shares": ["a"]}, expect: fires }
+  - { facts: {"smb.null_session": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ldap-anonymous-read
+info:
+  name: "LDAP directory is readable without a login"
+  severity: high
+  safety: safe
+  description: "Anyone can read entries in the directory, which often include user names, groups and computers."
+  fix: "Deny anonymous read access."
+requires:
+  service: [ldap]
+match: {"fact": "ldap.anonymous_read", "equals": true}
+evidence: [ldap.anonymous_read, ldap.readable_contexts]
+tests:
+  - { facts: {"ldap.anonymous_read": true}, expect: fires }
+  - { facts: {"ldap.anonymous_read": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: ldap-no-starttls
+info:
+  name: "LDAP does not offer encryption on this port"
+  severity: low
+  safety: safe
+  description: "Logins sent to this port can be read on the network. A separate encrypted LDAPS port may exist."
+  fix: "Offer StartTLS or LDAPS, and refuse unencrypted logins."
+requires:
+  service: [ldap]
+match: {"fact": "ldap.starttls", "equals": false}
+evidence: [ldap.starttls]
+tests:
+  - { facts: {"ldap.starttls": false}, expect: fires }
+  - { facts: {"ldap.starttls": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: rdp-nla-not-required
+info:
+  name: "RDP does not require network-level authentication"
+  severity: medium
+  safety: safe
+  description: "The server shows a login screen before checking who is connecting, which exposes more of it to attack."
+  fix: "Require Network Level Authentication."
+requires:
+  service: [rdp]
+match: {"fact": "rdp.nla_required", "equals": false}
+evidence: [rdp.nla_required, rdp.tls, rdp.standard_security]
+tests:
+  - { facts: {"rdp.nla_required": false}, expect: fires }
+  - { facts: {"rdp.nla_required": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: rdp-standard-security
+info:
+  name: "RDP accepts old RDP encryption"
+  severity: medium
+  safety: safe
+  description: "Standard RDP security does not prove the identity of the server, so sessions can be intercepted."
+  fix: "Allow only TLS or CredSSP."
+requires:
+  service: [rdp]
+match: {"fact": "rdp.standard_security", "equals": true}
+evidence: [rdp.standard_security]
+tests:
+  - { facts: {"rdp.standard_security": true}, expect: fires }
+  - { facts: {"rdp.standard_security": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: windows-host-disclosure
+info:
+  name: "Windows host and domain names are visible without a login"
+  severity: info
+  safety: safe
+  description: "The login handshake gives the machine and domain names to anyone."
+  fix: "This is normal for Windows. Limit who can reach the service."
+requires:
+  service: [smb, rdp, winrm, smtp, mssql]
+match: {"fact": "windows.ntlm_disclosure", "equals": true}
+evidence: [windows.computer, windows.dns_computer, windows.dns_domain, windows.forest, windows.version]
+tests:
+  - { facts: {"windows.ntlm_disclosure": true}, expect: fires }
+  - { facts: {"windows.ntlm_disclosure": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: msrpc-endpoint-list
+info:
+  name: "RPC endpoint list is readable without a login"
+  severity: low
+  safety: safe
+  description: "Anyone can list the RPC services and the ports they use."
+  fix: "Limit who can reach port 135."
+requires:
+  service: [msrpc]
+match: {"fact": "msrpc.endpoint_mapper", "equals": true}
+evidence: [msrpc.endpoint_mapper, msrpc.endpoint_count, msrpc.endpoints]
+tests:
+  - { facts: {"msrpc.endpoint_mapper": true}, expect: fires }
+  - { facts: {"msrpc.endpoint_mapper": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: winrm-basic-without-tls
+info:
+  name: "WinRM accepts plain passwords without encryption"
+  severity: high
+  safety: safe
+  description: "Basic authentication over HTTP sends the password in readable form."
+  fix: "Turn off Basic authentication, or use HTTPS only."
+requires:
+  service: [winrm]
+match: {"all": [{"fact": "winrm.basic", "equals": true}, {"fact": "service.tls", "equals": false}]}
+evidence: [winrm.auth]
+tests:
+  - { facts: {"winrm.basic": true, "service.tls": false}, expect: fires }
+  - { facts: {"winrm.basic": false}, expect: silent }
+  - { facts: {"winrm.basic": true, "service.tls": true}, expect: silent }
+  - { facts: {}, expect: unknown }
