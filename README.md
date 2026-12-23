@@ -25,7 +25,22 @@ It does not scan for ports itself, and it does not exploit anything.
 
 ## Install
 
-You need a current stable [Rust](https://rustup.rs) and Linux.
+Download the ready-made program for Linux. It works on any distribution and needs nothing
+else installed. On ARM, replace `x86_64` with `aarch64`.
+
+```bash
+curl -fLO https://github.com/sudor-io/porthound/releases/latest/download/porthound-x86_64-linux.tar.gz
+```
+
+```bash
+curl -fL https://github.com/sudor-io/porthound/releases/latest/download/porthound-x86_64-linux.tar.gz.sha256 | sha256sum -c
+```
+
+```bash
+tar xzf porthound-x86_64-linux.tar.gz && sudo install porthound-x86_64-linux/porthound /usr/local/bin/
+```
+
+Or build it yourself with a current stable [Rust](https://rustup.rs) and a C compiler:
 
 ```bash
 git clone https://github.com/sudor-io/porthound.git && cd porthound && cargo install --path . --locked
