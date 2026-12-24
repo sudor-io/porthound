@@ -6,6 +6,12 @@ All notable changes to PortHound are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A web server that is slow to answer its first request, such as IIS, is asked again
+  instead of being reported only as "tls".
+- TLS 1.3 is now listed among the TLS versions a server accepts.
+
 ## [0.1.0] - 2026-12-23
 
 First public version. Ready-made downloads for Linux on Intel/AMD (`x86_64`) and ARM

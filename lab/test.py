@@ -63,6 +63,10 @@ for c, ports in WANT.items():
             bad += 1
             print(f"{c} {p}: missing {sorted(w - g)}, unexpected {sorted(g - w)}")
             print("   ", [x for q in r["ports"] if where[q["ip"]] == c and f"{q['port']}/{q['proto']}" == p for x in q["checks"] if x["outcome"] == "unknown"])
+seen = [p["facts"].get("tls.versions") for p in r["ports"] if where[p["ip"]] == "strict" and p["port"] == 443]
+if seen != [["TLS 1.2", "TLS 1.3"]]:
+    bad += 1
+    print(f"strict 443/tcp: TLS versions {seen}")
 print(f"{len(targets)} ports, {bad} differences")
 
 # ---- With logins ----

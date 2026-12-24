@@ -180,3 +180,46 @@ async fn one_connection_never_locks_up() {
     .await;
     assert!(r.complete, "{:?}", r.notes);
 }
+
+/// Some web servers, such as IIS, are too slow to answer the first request after a rest.
+#[tokio::test]
+async fn slow_first_answer_is_asked_again() {
+    // A port where a web server is expected.
+    let mut l = None;
+    for p in 8100..8200 {
+        if let Ok(x) = tokio::net::TcpListener::bind(("127.0.0.1", p)).await {
+            l = Some(x);
+            break;
+        }
+    }
+    let l = l.expect("a free port");
+    let t = Target {
+        host: "localhost".into(),
+        ip: "127.0.0.1".parse().unwrap(),
+        port: l.local_addr().unwrap().port(),
+        proto: Proto::Tcp,
+    };
+    tokio::spawn(async move {
+        let mut asked = 0;
+        let mut keep = vec![];
+        while let Ok((mut s, _)) = l.accept().await {
+            let mut b = [0u8; 4096];
+            let n = tokio::time::timeout(Duration::from_millis(100), s.read(&mut b)).await;
+            if matches!(n, Ok(Ok(n)) if b[..n].starts_with(b"GET ")) {
+                asked += 1;
+                if asked > 1 {
+                    let _ = s
+                        .write_all(b"HTTP/1.1 200 OK\r\nServer: Microsoft-IIS/10.0\r\nContent-Length: 0\r\n\r\n")
+                        .await;
+                } else {
+                    keep.push(s); // silent, but still open
+                }
+            }
+        }
+    });
+    let net = Net::new(std::slice::from_ref(&t), Duration::from_millis(1000), 8, 8);
+    let (up, s) = porthound::identify::run(&net, &t).await;
+    assert!(up);
+    assert_eq!(s.name, "http");
+    assert_eq!(s.product.as_deref(), Some("Microsoft IIS"));
+}

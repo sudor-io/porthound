@@ -199,6 +199,9 @@ pub async fn run(c: &Ctx) -> Result<()> {
     if let Some(der) = k.certs.first() {
         certificate(c, der);
     }
+    if k.tls13 {
+        versions.push("TLS 1.3");
+    }
     c.set("tls.versions", versions);
     Ok(())
 }

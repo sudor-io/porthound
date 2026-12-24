@@ -92,6 +92,7 @@ impl Net {
             to: self.timeout,
             buf: vec![],
             certs: vec![],
+            tls13: false,
             _p: p,
         })
     }
@@ -128,6 +129,8 @@ pub struct Conn {
     buf: Vec<u8>,
     /// Certificate chain, when this is a TLS connection.
     pub certs: Vec<Vec<u8>>,
+    /// The server chose TLS 1.3 for this connection.
+    pub tls13: bool,
     _p: Permits,
 }
 
@@ -240,6 +243,7 @@ impl Conn {
             .await
             .map_err(|_| anyhow!("TLS timed out"))?
             .map_err(|e| anyhow!("TLS failed: {e}"))?;
+        let tls13 = s.get_ref().1.protocol_version() == Some(rustls::ProtocolVersion::TLSv1_3);
         let certs = s
             .get_ref()
             .1
@@ -253,6 +257,7 @@ impl Conn {
             to: self.to,
             buf: vec![],
             certs,
+            tls13,
             _p: self._p,
         })
     }

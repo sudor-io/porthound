@@ -265,15 +265,24 @@ async fn layer(net: &Net, t: &Target, tls: bool, first: Option<Conn>) -> Option<
         drop(first);
     }
     // `first` is gone by now. Holding one connection while waiting for another can lock up.
+    let mut slow = vec![];
     for p in hint {
-        if let Ok(s) = run_probe(net, t, *p, tls).await {
-            return Some(s);
+        match run_probe(net, t, *p, tls).await {
+            Ok(s) => return Some(s),
+            Err(e) if e.to_string().contains("timed out") => slow.push(*p),
+            Err(_) => {}
         }
     }
     let rest: Vec<_> = ALL.iter().filter(|p| !hint.contains(p)).collect();
     for group in rest.chunks(4) {
         let r = futures::future::join_all(group.iter().map(|p| run_probe(net, t, **p, tls))).await;
         if let Some(s) = r.into_iter().flatten().next() {
+            return Some(s);
+        }
+    }
+    // Some servers, such as IIS, need many seconds to wake up for their first request.
+    for p in slow {
+        if let Ok(s) = run_probe(net, t, p, tls).await {
             return Some(s);
         }
     }
