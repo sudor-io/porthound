@@ -5,6 +5,7 @@
 - { service: ssh, product: Dropbear, cpe: "dropbear_ssh_project:dropbear_ssh", match: '^SSH-[\d.]+-dropbear_(?P<v>[\w.]+)' }
 - { service: ssh, product: libssh, cpe: "libssh:libssh", match: '^SSH-[\d.]+-libssh[_-](?P<v>[\d.]+)' }
 - { service: ssh, match: '^SSH-[\d.]+-' }
+- { service: msrpc-http, match: '^ncacn_http/' }
 - { service: vnc, match: '^RFB \d{3}\.\d{3}' }
 - { service: rsync, match: '^@RSYNCD: ' }
 - { service: ftp, product: vsftpd, cpe: "vsftpd_project:vsftpd", match: '^220[ -].*\(vsFTPd (?P<v>[\d.]+)\)' }

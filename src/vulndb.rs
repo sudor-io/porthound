@@ -77,7 +77,11 @@ pub const PRODUCTS: &[&str] = &[
     "isc:bind",
     "thekelleys:dnsmasq",
     "nlnetlabs:unbound",
-    "microsoft:sql_server",
+    "microsoft:sql_server_2016",
+    "microsoft:sql_server_2017",
+    "microsoft:sql_server_2019",
+    "microsoft:sql_server_2022",
+    "microsoft:sql_server_2025",
     "samba:samba",
     "haproxy:haproxy",
     "squid-cache:squid",
@@ -349,21 +353,67 @@ impl VulnDb {
     }
 }
 
-/// Like `download`, for files too large to hold in memory.
-pub fn download_to(url: &str, to: &Path) -> Result<()> {
-    let mut last = None;
-    for wait in [0, 8, 30] {
-        std::thread::sleep(Duration::from_secs(wait));
-        let r = ureq::get(url)
+/// Tries IPv4 first, and IPv6 only when IPv4 cannot connect. Many networks have IPv6
+/// addresses that lead nowhere, and waiting for each one used up the time for the download.
+fn get(url: &str, limit: Duration) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    use ureq::{Error, Timeout, config::IpFamily};
+    let ask = |family| {
+        let mut q = ureq::get(url)
             .config()
             .https_only(true)
-            .timeout_global(Some(Duration::from_secs(3600)))
+            .ip_family(family)
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_global(Some(limit))
             .build()
             .header(
                 "User-Agent",
                 concat!("PortHound/", env!("CARGO_PKG_VERSION")),
             )
-            .call();
+            .header("Accept", "application/json, */*");
+        // An NVD key makes updates faster. It goes to NVD only.
+        if let Some(k) = std::env::var("NVD_API_KEY")
+            .ok()
+            .filter(|_| url.starts_with(NVD))
+        {
+            q = q.header("apiKey", k);
+        }
+        q.call()
+    };
+    match ask(IpFamily::Ipv4Only) {
+        Err(
+            e @ (Error::Io(_)
+            | Error::HostNotFound
+            | Error::ConnectionFailed
+            | Error::Timeout(Timeout::Connect | Timeout::Resolve)),
+        ) => ask(IpFamily::Ipv6Only).map_err(|_| e),
+        x => x,
+    }
+}
+
+const NVD: &str = "https://services.nvd.nist.gov/";
+
+/// Spaces out requests to NVD, which allows five in thirty seconds without a key.
+fn nvd_turn() {
+    static NEXT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let gap = Duration::from_millis(if std::env::var_os("NVD_API_KEY").is_some() {
+        700
+    } else {
+        6200
+    });
+    let mut next = NEXT.lock().unwrap();
+    let now = std::time::Instant::now();
+    let turn = next.map_or(now, |n| n.max(now));
+    *next = Some(turn + gap);
+    drop(next);
+    std::thread::sleep(turn - now);
+}
+
+/// Like `download`, for files too large to hold in memory.
+pub fn download_to(url: &str, to: &Path) -> Result<()> {
+    let mut last = None;
+    for wait in [0, 8, 30] {
+        std::thread::sleep(Duration::from_secs(wait));
+        let r = get(url, Duration::from_secs(3600));
         match r.map_err(anyhow::Error::from).and_then(|mut r| {
             Ok(std::io::copy(
                 &mut r.body_mut().with_config().limit(8 << 30).reader(),
@@ -382,25 +432,10 @@ pub fn download(url: &str) -> Result<Vec<u8>> {
     let mut last = None;
     for wait in [0, 8, 30] {
         std::thread::sleep(Duration::from_secs(wait));
-        let mut q = ureq::get(url)
-            .config()
-            .https_only(true)
-            .timeout_global(Some(Duration::from_secs(300)))
-            .build()
-            .header(
-                "User-Agent",
-                concat!("PortHound/", env!("CARGO_PKG_VERSION")),
-            )
-            .header("Accept", "application/json");
-        // An NVD key makes updates faster. It goes to NVD only.
-        if let Some(k) = std::env::var("NVD_API_KEY")
-            .ok()
-            .filter(|_| url.starts_with("https://services.nvd.nist.gov/"))
-        {
-            q = q.header("apiKey", k);
+        if url.starts_with(NVD) {
+            nvd_turn();
         }
-        match q
-            .call()
+        match get(url, Duration::from_secs(300))
             .map_err(anyhow::Error::from)
             .and_then(|mut r| Ok(r.body_mut().with_config().limit(1 << 30).read_to_vec()?))
         {
@@ -439,6 +474,24 @@ fn cpe_fields(c: &str) -> Vec<String> {
         esc = x == '\\' && !esc;
     }
     out
+}
+
+/// SQL Server tells the network 15.0.2000, but NVD writes 15.0.2000.5. The third number
+/// alone identifies an update, so drop the fourth. Otherwise the first build would seem
+/// older than the flaw, and a fixed build older than its own fix.
+fn whole_builds(r: &mut Range) {
+    for v in [
+        &mut r.exact,
+        &mut r.from,
+        &mut r.after,
+        &mut r.to,
+        &mut r.before,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        *v = v.split('.').take(3).collect::<Vec<_>>().join(".");
+    }
 }
 
 pub fn from_nvd(v: &Value, cpe: &str) -> Option<Cve> {
@@ -525,6 +578,9 @@ pub fn from_nvd(v: &Value, cpe: &str) -> Option<Cve> {
     if ranges.is_empty() {
         return None;
     }
+    if cpe.starts_with("microsoft:sql_server_") {
+        ranges.iter_mut().for_each(whole_builds);
+    }
     let cvss = [
         "cvssMetricV31",
         "cvssMetricV40",
@@ -545,38 +601,70 @@ pub fn from_nvd(v: &Value, cpe: &str) -> Option<Cve> {
     })
 }
 
+fn product(p: &str) -> Result<Vec<Cve>> {
+    let (mut l, mut start) = (vec![], 0);
+    loop {
+        let v = fetch(&format!(
+            "{NVD}rest/json/cves/2.0?virtualMatchString=cpe:2.3:a:{}&startIndex={start}",
+            p.replace('+', "%2B").replace('\\', "%5C")
+        ))?;
+        let a = v["vulnerabilities"]
+            .as_array()
+            .context("unexpected NVD reply")?;
+        l.extend(a.iter().filter_map(|x| from_nvd(x, p)));
+        start += a.len();
+        if a.is_empty() || start as u64 >= v["totalResults"].as_u64().unwrap_or(0) {
+            return Ok(l);
+        }
+    }
+}
+
 pub fn update(path: &Path) -> Result<()> {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    };
     let mut d = VulnDb {
         schema: 1,
         built: now(),
         ..Default::default()
     };
-    for (i, p) in PRODUCTS.iter().enumerate() {
-        let (mut l, mut start) = (vec![], 0);
-        loop {
-            let v = fetch(&format!(
-                "https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=cpe:2.3:a:{}&startIndex={start}",
-                p.replace('+', "%2B").replace('\\', "%5C")
-            ))?;
-            let a = v["vulnerabilities"]
-                .as_array()
-                .context("unexpected NVD reply")?;
-            l.extend(a.iter().filter_map(|x| from_nvd(x, p)));
-            start += a.len();
-            // NVD allows five requests in thirty seconds without a key.
-            std::thread::sleep(Duration::from_millis(
-                if std::env::var_os("NVD_API_KEY").is_some() {
-                    700
-                } else {
-                    6200
-                },
-            ));
-            if a.is_empty() || start as u64 >= v["totalResults"].as_u64().unwrap_or(0) {
-                break;
+    // NVD can take a minute for one answer, so ask for several products at the same time.
+    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let got = Mutex::new(vec![]);
+    std::thread::scope(|s| {
+        for _ in 0..12 {
+            s.spawn(|| {
+                while let Some(p) = PRODUCTS.get(next.fetch_add(1, Relaxed)) {
+                    let r = product(p);
+                    let n = done.fetch_add(1, Relaxed) + 1;
+                    match &r {
+                        Ok(l) => eprintln!("[{n}/{}] {p}: {} CVEs", PRODUCTS.len(), l.len()),
+                        Err(e) => eprintln!("[{n}/{}] {p}: {e:#}", PRODUCTS.len()),
+                    }
+                    got.lock().unwrap().push((*p, r));
+                }
+            });
+        }
+    });
+    let mut old = VulnDb::load(path).ok().flatten().unwrap_or_default();
+    let mut failed = vec![];
+    for (p, r) in got.into_inner().unwrap() {
+        match r {
+            Ok(l) => {
+                d.products.insert(p.to_string(), l);
+            }
+            // Older data is better than none. Without any, reports say "not known".
+            Err(_) => {
+                failed.push(p);
+                if let Some(l) = old.products.remove(p) {
+                    d.products.insert(p.to_string(), l);
+                }
             }
         }
-        eprintln!("[{}/{}] {p}: {} CVEs", i + 1, PRODUCTS.len(), l.len());
-        d.products.insert(p.to_string(), l);
+    }
+    if failed.len() == PRODUCTS.len() {
+        bail!("NVD did not answer; nothing was changed");
     }
     let k = fetch(
         "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
@@ -616,6 +704,12 @@ pub fn update(path: &Path) -> Result<()> {
     }
     save(path, &serde_json::to_vec(&d)?)?;
     eprintln!("Saved {} CVEs to {}", ids.len(), path.display());
+    if !failed.is_empty() {
+        eprintln!(
+            "Not updated, so older data or none is used: {}. Run this again later.",
+            failed.join(", ")
+        );
+    }
     Ok(())
 }
 
@@ -640,6 +734,31 @@ mod tests {
             assert_eq!(compare(a, b), o, "{a} {b}");
             assert_eq!(compare(b, a), o.reverse(), "{b} {a}");
         }
+    }
+    #[test]
+    fn sql_server_builds() {
+        let m = |from: &str, end: &str| json!({"vulnerable": true, "criteria": "cpe:2.3:a:microsoft:sql_server_2019:*:*:*:*:*:*:x64:*", "versionStartIncluding": from, "versionEndExcluding": end});
+        let v = json!({"cve": {"id": "CVE-1-3", "metrics": {}, "configurations": [{"nodes": [{"operator": "OR", "cpeMatch": [
+            m("15.0.2000.5", "15.0.2116.2"), m("15.0.4003.23", "15.0.4382.1")]}]}]}});
+        let cpe = "microsoft:sql_server_2019";
+        let mut d = VulnDb::default();
+        d.products
+            .insert(cpe.into(), vec![from_nvd(&v, cpe).unwrap()]);
+        for (build, hit) in [
+            ("15.0.2000", true),
+            ("15.0.2115", true),
+            ("15.0.2116", false),
+            ("15.0.4003", true),
+            ("15.0.4382", false),
+        ] {
+            assert_eq!(
+                !d.matching(cpe, build, None).unwrap().is_empty(),
+                hit,
+                "{build}"
+            );
+        }
+        // A database from before these products must not look like a clean result.
+        assert!(VulnDb::default().matching(cpe, "15.0.2000", None).is_none());
     }
     #[test]
     fn platforms() {

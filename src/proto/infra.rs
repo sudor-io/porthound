@@ -76,6 +76,72 @@ fn skip_name(b: &[u8], mut o: usize) -> Option<usize> {
     }
 }
 
+/// A name that can point back into the message. Jumps are limited, because they can loop.
+fn dns_name(b: &[u8], mut o: usize) -> Option<String> {
+    let mut out: Vec<String> = vec![];
+    for _ in 0..140 {
+        match *b.get(o)? as usize {
+            0 => return Some(clean(&out.join("."), 255)),
+            l if l & 0xc0 == 0xc0 => o = (l & 0x3f) << 8 | *b.get(o + 1)? as usize,
+            l if l < 64 => {
+                out.push(String::from_utf8_lossy(b.get(o + 1..o + 1 + l)?).into_owned());
+                o += l + 1;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Answers with an address or a machine name: A, AAAA and SRV (as host:port).
+fn dns_records(b: &[u8]) -> Vec<(u16, String)> {
+    let r = Rd(b);
+    let mut out = vec![];
+    let Some(mut o) = skip_name(b, 12).map(|o| o + 4) else {
+        return out;
+    };
+    for _ in 0..r.b16(6).unwrap_or(0).min(100) {
+        let Some(at) = skip_name(b, o) else { break };
+        let (Some(ty), Some(n)) = (r.b16(at), r.b16(at + 8)) else {
+            break;
+        };
+        let data = r.at(at + 10, n as usize);
+        let value = match ty {
+            1 => data
+                .and_then(|d| <[u8; 4]>::try_from(d).ok())
+                .map(|d| std::net::Ipv4Addr::from(d).to_string()),
+            28 => data
+                .and_then(|d| <[u8; 16]>::try_from(d).ok())
+                .map(|d| std::net::Ipv6Addr::from(d).to_string()),
+            33 => r
+                .b16(at + 14)
+                .zip(dns_name(b, at + 16))
+                .map(|(p, h)| format!("{h}:{p}")),
+            _ => None,
+        };
+        out.extend(value.map(|v| (ty, v)));
+        o = at + 10 + n as usize;
+    }
+    out
+}
+
+/// Active Directory Web Services speaks .NET message framing. Say hello, send no request.
+pub async fn adws_probe(mut c: Conn) -> Result<Service> {
+    let to = b"net.tcp://localhost:9389/";
+    let hello = [&[0, 1, 0, 1, 2, 2, to.len() as u8][..], to, &[3, 8, 12]].concat();
+    c.send(&hello).await?;
+    let r = c.recv().await?;
+    // Accepted, or a fault with an address as its text.
+    if r != [11] && !(r.first() == Some(&8) && r.get(2..6) == Some(b"http")) {
+        bail!("not .NET message framing");
+    }
+    Ok(Service {
+        name: "adws".into(),
+        product: Some("Active Directory Web Services".into()),
+        ..Default::default()
+    })
+}
+
 pub fn dns_service(b: &[u8]) -> Service {
     let mut s = Service {
         name: "dns".into(),
@@ -113,31 +179,84 @@ pub async fn dns(c: &Ctx) -> Result<()> {
     if let Ok(r) = dns_ask(c, &version_query()).await {
         c.opt("dns.version", dns_txt(&r).filter(|t| !t.is_empty()));
     }
-    let r = dns_ask(c, &dns_query("example.com", 1, 1, true)).await?;
-    // Recursion offered, no error, and a real answer for a name it does not own.
-    c.set(
-        "dns.recursion",
-        r[3] & 0x80 != 0 && r[3] & 15 == 0 && Rd(&r).b16(6) > Some(0),
-    );
+    // A server without internet access may need too long for this. The rest still counts.
+    let asked = dns_ask(c, &dns_query("example.com", 1, 1, true)).await;
+    if let Ok(r) = &asked {
+        let (offered, code) = (r[3] & 0x80 != 0, r[3] & 15);
+        // Recursion offered, no error, and a real answer for a name it does not own.
+        // "Server failure" means that it tried for us, which proves neither.
+        if !(offered && code == 2) {
+            c.set(
+                "dns.recursion",
+                offered && code == 0 && Rd(r).b16(6) > Some(0),
+            );
+        }
+    }
     if c.t.proto == Proto::Udp {
-        return Ok(());
+        return asked.map(|_| ());
     }
     let mut zones: Vec<String> = c.opts.zones.clone();
+    zones.extend(c.zones.lock().unwrap().iter().cloned());
     if c.t.host.parse::<std::net::IpAddr>().is_err() {
         let l: Vec<&str> = c.t.host.split('.').collect();
         zones.extend((0..l.len().saturating_sub(1)).map(|i| l[i..].join(".")));
     }
+    let mut seen = std::collections::BTreeSet::new();
+    zones.retain(|z| seen.insert(z.to_lowercase()));
     if zones.is_empty() {
-        return Ok(());
+        return asked.map(|_| ());
     }
-    let mut open = vec![];
+    let (mut open, mut dcs) = (vec![], std::collections::BTreeSet::new());
     for z in zones.iter().take(10) {
         let r = dns_ask(c, &dns_query(z, 252, 1, false)).await?;
         if r[3] & 15 == 0 && Rd(&r).b16(6) > Some(0) {
             open.push(z.clone());
         }
+        // Active Directory lists its domain controllers here.
+        let q = dns_query(&format!("_ldap._tcp.dc._msdcs.{z}"), 33, 1, false);
+        if let Ok(r) = dns_ask(c, &q).await {
+            dcs.extend(
+                dns_records(&r)
+                    .into_iter()
+                    .filter(|x| x.0 == 33)
+                    .map(|x| x.1),
+            );
+        }
+    }
+    // The addresses of the domains and their controllers. IPv6 ones are easy to overlook.
+    let names: std::collections::BTreeSet<String> = zones
+        .iter()
+        .take(10)
+        .map(|z| z.to_lowercase())
+        .chain(
+            dcs.iter()
+                .filter_map(|d| Some(d.rsplit_once(':')?.0.to_lowercase())),
+        )
+        .collect();
+    let mut addresses = std::collections::BTreeSet::new();
+    for n in names.iter().take(20) {
+        for ty in [1, 28] {
+            if let Ok(r) = dns_ask(c, &dns_query(n, ty, 1, false)).await {
+                addresses.extend(
+                    dns_records(&r)
+                        .into_iter()
+                        .filter(|x| x.0 == ty)
+                        .map(|x| format!("{n} {}", x.1)),
+                );
+            }
+        }
+    }
+    if !addresses.is_empty() {
+        c.set("dns.addresses", addresses);
     }
     c.set("dns.transfer_zones", open);
+    c.set(
+        "dns.zones_tested",
+        zones.into_iter().take(10).collect::<Vec<_>>(),
+    );
+    if !dcs.is_empty() {
+        c.set("dns.domain_controllers", dcs);
+    }
     Ok(())
 }
 
@@ -354,6 +473,7 @@ pub async fn kerberos(c: &Ctx) -> Result<()> {
         krb_tcp(&mut c.raw().await?).await?
     };
     let (_, time, realm) = krb_error(&r).context("bad Kerberos reply")?;
+    c.opt("windows.clock_offset", super::clock_offset(&time));
     c.set("kerberos.server_time", time);
     c.opt("kerberos.realm", realm);
     let (Some(realm), false, false) = (&c.opts.realm, c.opts.users.is_empty(), udp) else {
@@ -474,6 +594,33 @@ pub fn ntp_query() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dns_srv_records() {
+        let mut m = super::dns_query("_ldap.a.lab", 33, 1, false);
+        m[2] = 0x80;
+        m[7] = 1;
+        // The owner points to the question; the target ends with "a.lab" from it.
+        m.extend(b"\xc0\x0c\0\x21\0\x01\0\0\0\x01\0\x0b\0\0\0\x64\x01\x85\x02dc\xc0\x12");
+        assert_eq!(super::dns_records(&m), [(33, "dc.a.lab:389".to_string())]);
+        for n in 0..m.len() {
+            super::dns_records(&m[..n]);
+        }
+        let l = m.len();
+        m[l - 2..].copy_from_slice(&[0xc0, l as u8 - 2]); // points to itself
+        assert!(super::dns_records(&m).is_empty());
+    }
+    #[test]
+    fn dns_addresses() {
+        let mut m = super::dns_query("a.lab", 28, 1, false);
+        m[7] = 3;
+        m.extend(b"\xc0\x0c\0\x1c\0\x01\0\0\0\x01\0\x10\xfd\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01");
+        m.extend(b"\xc0\x0c\0\x01\0\x01\0\0\0\x01\0\x04\x0a\0\0\x05");
+        m.extend(b"\xc0\x0c\0\x01\0\x01\0\0\0\x01\0\x02\x0a\0"); // wrong length
+        assert_eq!(
+            super::dns_records(&m),
+            [(28, "fd00::1".to_string()), (1, "10.0.0.5".to_string())]
+        );
+    }
     #[test]
     fn dns_answers() {
         let mut b = version_query();

@@ -9,6 +9,16 @@ PortHound uses Rust libraries under permissive licences, mostly MIT and Apache-2
 cargo install cargo-license && cargo license
 ```
 
+## Port scanners
+
+PortHound can start these programs if you have installed them, and reads what they print. It
+does not include or change them. Each has its own licence:
+
+- [RustScan](https://github.com/bee-san/RustScan): GPL-3.0
+- [Naabu](https://github.com/projectdiscovery/naabu): MIT
+- [Nmap](https://nmap.org): Nmap Public Source License
+- [Masscan](https://github.com/robertdavidgraham/masscan): AGPL-3.0
+
 ## Data
 
 PortHound ships no vulnerability data. `porthound db update` downloads it from these

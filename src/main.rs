@@ -1,7 +1,8 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use porthound::{
-    advisory, banner, creds, engine, feed, input, model::*, net::Net, report, template, vulndb,
+    advisory, banner, creds, engine, feed, input, model::*, net::Net, ports, report, template,
+    vulndb,
 };
 use std::{
     io::{IsTerminal, Read, Write},
@@ -99,8 +100,12 @@ enum Format {
 
 #[derive(clap::Args)]
 struct Scan {
-    /// Targets such as 10.0.0.5:22 or 10.0.0.5:22,445 or 10.0.0.5:161/udp
+    /// Targets such as 10.0.0.5:22 or 10.0.0.5:22,445 or 10.0.0.5:161/udp. For a host without
+    /// ports, a port scanner that is installed looks for open ones first
     targets: Vec<String>,
+    /// Program that finds open ports for hosts given without any (default: ask which one)
+    #[arg(long, value_enum)]
+    port_scanner: Option<ports::Scanner>,
     /// File from RustScan (-g), Nmap (-oX, -oG), Masscan (-oJ, -oL) or a list; '-' reads standard input
     #[arg(short, long)]
     input: Option<PathBuf>,
@@ -286,10 +291,9 @@ fn scan(s: Scan) -> Result<ExitCode> {
         }
         entries.extend(input::parse(&String::from_utf8_lossy(&b))?);
     }
-    if !s.targets.is_empty() {
-        entries.extend(input::parse(&s.targets.join("\n"))?);
-    }
-    if entries.is_empty() {
+    let (given, no_ports) = input::targets(&s.targets)?;
+    entries.extend(given);
+    if entries.is_empty() && no_ports.is_empty() {
         bail!("nothing to scan: give targets or use --input");
     }
     let exclude = s
@@ -336,7 +340,22 @@ fn scan(s: Scan) -> Result<ExitCode> {
     };
     let rt = tokio::runtime::Runtime::new()?;
     let r = rt.block_on(async {
-        let (targets, mut notes) = input::resolve(entries, &exclude).await;
+        let (mut targets, mut notes) = input::resolve(entries, &exclude).await;
+        let hosts = no_ports.into_iter().map(|h| (h, 0, Proto::Tcp)).collect();
+        let (hosts, more) = input::resolve(hosts, &exclude).await;
+        notes.extend(more);
+        if !hosts.is_empty() {
+            let can_ask = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+            targets.extend(ports::find(
+                hosts,
+                s.port_scanner,
+                can_ask,
+                s.quiet,
+                &mut notes,
+            )?);
+            targets.sort();
+            targets.dedup();
+        }
         if targets.is_empty() {
             bail!("no targets left to scan. {}", notes.join("; "));
         }

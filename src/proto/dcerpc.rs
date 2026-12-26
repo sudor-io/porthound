@@ -22,6 +22,59 @@ pub const SRVSVC: ([u8; 16], u16) = (
     ],
     3,
 );
+/// RPC services worth naming in a report.
+const NAMES: &[(&str, &str)] = &[
+    (
+        "e3514235-4b06-11d1-ab04-00c04fc2dcd2",
+        "Directory replication",
+    ),
+    ("12345678-1234-abcd-ef00-01234567cffb", "Netlogon"),
+    (
+        "12345778-1234-abcd-ef00-0123456789ab",
+        "Local security policy",
+    ),
+    ("12345778-1234-abcd-ef00-0123456789ac", "Account database"),
+    (SPOOLER, "Print spooler"),
+    (CERTIFICATES, "Certificate services"),
+    (DEPLOYMENT, "Windows Deployment Services"),
+    (
+        "c681d488-d850-11d0-8c52-00c04fd90f7e",
+        "Encrypting file system",
+    ),
+    (
+        "df1941c5-fe89-4e79-bf10-463657acf44d",
+        "Encrypting file system",
+    ),
+    ("50abc2a4-574d-40b3-9d66-ee4fd5fba076", "DNS management"),
+    ("367abb81-9844-35f1-ad32-98f038001003", "Service control"),
+    ("86d35949-83c9-4044-b424-db363231fd0c", "Task scheduler"),
+    ("f6beaff7-1e19-4fbb-9f8f-b89e2018337c", "Event log"),
+    (
+        "6b5bdd1e-528c-422c-af8c-a4079be4fe48",
+        "Firewall management",
+    ),
+    ("d95afe70-a6d5-4259-822e-2c84da1ddb0d", "Remote shutdown"),
+    (
+        "897e2e5f-93f3-4376-9c9c-fd2277495c27",
+        "File replication (DFSR)",
+    ),
+    (
+        "4fc742e0-4a10-11cf-8273-00aa004ae673",
+        "Distributed file system",
+    ),
+    ("6bffd098-a112-3610-9833-46c3f874532d", "DHCP management"),
+];
+const SPOOLER: &str = "12345678-1234-abcd-ef00-0123456789ab";
+const CERTIFICATES: &str = "91ae6020-9e3c-11cf-8d7c-00aa00c091be";
+const DEPLOYMENT: &str = "1a927394-352e-4553-ae3f-7cf4aafca620";
+const SHOWN: [(&str, &str); 3] = [
+    (SPOOLER, "msrpc.print_spooler"),
+    (CERTIFICATES, "msrpc.certificate_services"),
+    (DEPLOYMENT, "msrpc.deployment_services"),
+];
+/// Endpoints to ask for in one call. Windows refuses more.
+const BATCH: u32 = 500;
+
 const NDR: [u8; 20] = [
     0x04, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60,
     2, 0, 0, 0,
@@ -82,34 +135,112 @@ pub async fn run(c: &Ctx) -> Result<()> {
     let mut s = c.conn().await?;
     s.send(&bind(EPM)).await?;
     if read_pdu(&mut s).await?[2] != 12 {
+        // Another RPC service. The list of all services is not here.
         c.set("msrpc.endpoint_mapper", false);
+        SHOWN.iter().for_each(|(_, fact)| c.set(fact, false));
         return Ok(());
     }
-    let mut stub = vec![0u8; 12];
-    stub.extend(1u32.to_le_bytes());
-    stub.extend([0; 20]);
-    stub.extend(500u32.to_le_bytes());
-    s.send(&request(2, &stub)).await?;
-    let mut out = vec![];
-    loop {
-        let p = read_pdu(&mut s).await?;
-        if p[2] != 2 {
-            c.set("msrpc.endpoint_mapper", false);
-            return Ok(());
+    let mut e = BTreeSet::new();
+    let mut handle = vec![0u8; 20];
+    let mut whole = false;
+    for turn in 0..10 {
+        let mut stub = vec![0u8; 12];
+        stub.extend(1u32.to_le_bytes());
+        stub.extend(&handle);
+        stub.extend(BATCH.to_le_bytes());
+        s.send(&request(2, &stub)).await?;
+        let mut out = vec![];
+        loop {
+            let p = read_pdu(&mut s).await?;
+            if p[2] != 2 {
+                if turn == 0 {
+                    c.set("msrpc.endpoint_mapper", false);
+                    // "Unknown interface": another RPC service, as above. Any other error
+                    // may hide a list, so the services stay unknown.
+                    if Rd(&p).u32(24) == Some(0x1c01_0003) {
+                        SHOWN.iter().for_each(|(_, fact)| c.set(fact, false));
+                    }
+                    return Ok(());
+                }
+                bail!("the endpoint list stopped early");
+            }
+            out.extend(p.get(24..).unwrap_or_default());
+            if p[3] & 2 != 0 || out.len() > crate::net::MAX_READ {
+                break;
+            }
         }
-        out.extend(p.get(24..).unwrap_or_default());
-        if p[3] & 2 != 0 || out.len() > crate::net::MAX_READ {
+        // The last reply says that nothing is left, and may have no entries.
+        let n = Rd(&out).u32(20).context("short endpoint list")?;
+        handle = out[..20].to_vec();
+        if n > 0 {
+            e.extend(endpoints(&out).context("could not read the endpoint list")?);
+        }
+        if n < BATCH || handle.iter().all(|b| *b == 0) {
+            whole = true;
             break;
         }
     }
-    let e = endpoints(&out).context("could not read the endpoint list")?;
     c.set("msrpc.endpoint_mapper", true);
     c.set("msrpc.endpoint_count", e.len());
+    // Those that the network can reach come first, so the limit never hides them.
+    let (local, net): (Vec<_>, Vec<_>) = e.into_iter().partition(|x| x.contains(" local "));
+    c.set("msrpc.services", services(&net));
+    c.set("msrpc.tcp_ports", tcp_ports(&net));
+    for (id, fact) in SHOWN {
+        let found = net.iter().any(|x| x.starts_with(id));
+        // A list that is cut off cannot prove that a service is missing.
+        if found || whole {
+            c.set(fact, found);
+        }
+        if found {
+            let own: Vec<_> = net.iter().filter(|x| x.starts_with(id)).cloned().collect();
+            c.set(&format!("{fact}_at"), services(&own));
+        }
+    }
     c.set(
         "msrpc.endpoints",
-        e.into_iter().take(200).collect::<Vec<_>>(),
+        net.into_iter().chain(local).take(200).collect::<Vec<_>>(),
     );
     Ok(())
+}
+
+/// Every TCP port in the list, including those of services we have no name for.
+fn tcp_ports(net: &[String]) -> BTreeSet<u16> {
+    net.iter()
+        .flat_map(|x| x.split(" (").next().unwrap_or_default().split_whitespace())
+        .filter_map(|w| w.strip_prefix("tcp/").or(w.strip_prefix("http/")))
+        .filter_map(|p| p.parse().ok())
+        .filter(|p| *p != 0)
+        .collect()
+}
+
+/// Known services with the ports they use, such as "Print spooler (tcp/52759)".
+fn services(net: &[String]) -> Vec<String> {
+    let mut found: std::collections::BTreeMap<&str, BTreeSet<String>> = Default::default();
+    for x in net {
+        let Some((_, name)) = NAMES.iter().find(|(id, _)| x.starts_with(id)) else {
+            continue;
+        };
+        let at = found.entry(name).or_default();
+        at.extend(
+            x.split_whitespace()
+                .filter(|w| {
+                    ["tcp/", "udp/", "http/"].iter().any(|p| w.starts_with(p))
+                        && w.ends_with(|c: char| c.is_ascii_digit())
+                })
+                .map(String::from),
+        );
+    }
+    found
+        .into_iter()
+        .map(|(n, at)| {
+            if at.is_empty() {
+                format!("{n} (pipe)")
+            } else {
+                format!("{n} ({})", at.into_iter().collect::<Vec<_>>().join(", "))
+            }
+        })
+        .collect()
 }
 
 fn uuid(b: &[u8]) -> String {
@@ -209,4 +340,32 @@ pub fn shares(stub: &[u8]) -> Option<Vec<String>> {
         out.push(s[0].clone());
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_services() {
+        let l = [
+            "12345678-1234-abcd-ef00-0123456789ab v1 tcp/52759",
+            "e3514235-4b06-11d1-ab04-00c04fc2dcd2 v4 pipe \\pipe\\lsass (x tcp/note)",
+            "e3514235-4b06-11d1-ab04-00c04fc2dcd2 v4 tcp/49664 (x)",
+            "e3514235-4b06-11d1-ab04-00c04fc2dcd2 v4 http/52758",
+            "91ae6020-9e3c-11cf-8d7c-00aa00c091be v0 pipe \\pipe\\cert",
+            "00000000-0000-0000-0000-000000000000 v1 tcp/1",
+        ]
+        .map(String::from);
+        assert_eq!(
+            super::tcp_ports(&l).into_iter().collect::<Vec<_>>(),
+            [1, 49664, 52758, 52759]
+        );
+        assert_eq!(
+            super::services(&l),
+            [
+                "Certificate services (pipe)",
+                "Directory replication (http/52758, tcp/49664)",
+                "Print spooler (tcp/52759)"
+            ]
+        );
+    }
 }

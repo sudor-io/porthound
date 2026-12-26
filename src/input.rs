@@ -47,6 +47,35 @@ pub fn parse(text: &str) -> Result<Vec<Entry>> {
     Ok(out.into_iter().collect())
 }
 
+/// Targets from the command line. The second list has the hosts given without a port.
+pub fn targets(l: &[String]) -> Result<(Vec<Entry>, Vec<String>)> {
+    let (mut with, mut without) = (vec![], vec![]);
+    for t in l {
+        match parse(t) {
+            Ok(e) => with.extend(e),
+            Err(_) if valid_host(t).is_ok() => without.push(valid_host(t)?),
+            Err(_) if t.parse::<ipnet::IpNet>().is_ok() => bail!(
+                "{t} is a network. Scan it with a port scanner first, and give the result with --input"
+            ),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((with, without))
+}
+
+/// Ports as typed by a person: 22,80 or 161/udp.
+pub fn ports(s: &str) -> Result<Vec<(u16, Proto)>> {
+    let l = s
+        .split(',')
+        .filter(|p| !p.trim().is_empty())
+        .map(port)
+        .collect::<Result<BTreeSet<_>>>()?;
+    if l.is_empty() {
+        bail!("no ports given");
+    }
+    Ok(l.into_iter().collect())
+}
+
 fn proto(s: &str) -> Option<Proto> {
     match s.to_ascii_lowercase().as_str() {
         "tcp" => Some(Proto::Tcp),
@@ -287,6 +316,17 @@ mod tests {
             parse("[::1]:161/udp").unwrap(),
             vec![("::1".to_string(), 161, Udp)]
         );
+    }
+
+    #[test]
+    fn hosts_without_ports() {
+        let f = |l: &[&str]| targets(&l.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let (with, without) = f(&["10.0.0.1:22", "10.0.0.2", "a.lab", "fe80::1", "[::1]"]).unwrap();
+        assert_eq!(with, [("10.0.0.1".to_string(), 22, Tcp)]);
+        assert_eq!(without, ["10.0.0.2", "a.lab", "fe80::1", "::1"]);
+        for t in ["10.0.0.0/24", "10.0.0.1:", "10.0.0.1:x", "-oN", "a;b", ""] {
+            assert!(f(&[t]).is_err(), "{t}");
+        }
     }
 
     #[test]

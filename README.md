@@ -14,12 +14,13 @@
   <img src="https://img.shields.io/badge/status-early%20version-informational" alt="Early version">
 </p>
 
-PortHound takes the open ports that RustScan, Nmap or Masscan found, works out what is
+PortHound takes the open ports that a port scanner such as RustScan found, works out what is
 really running on each one, and reports what is wrong: exposure, misconfiguration,
 information leaks and known CVEs. With a login it also looks inside the machine for
 missing updates and unsafe settings.
 
-It does not scan for ports itself, and it does not exploit anything.
+It does not scan for ports itself, but it can start a port scanner that you have
+installed. It does not exploit anything.
 
 > **Use it only on systems you own or have written permission to test.**
 
@@ -54,6 +55,22 @@ porthound db update
 ```
 
 ## Scan
+
+Give only a host, and PortHound asks which port scanner should find the open ports:
+
+```bash
+porthound scan 10.0.0.5
+```
+
+It looks for [RustScan](https://github.com/bee-san/RustScan),
+[Naabu](https://github.com/projectdiscovery/naabu), [Nmap](https://nmap.org) and
+[Masscan](https://github.com/robertdavidgraham/masscan) on your machine. We recommend
+RustScan, because it is the fastest; PortHound can install it with cargo or Homebrew. You
+can also type the ports yourself. In a script, where nobody can answer, it uses the first
+one it finds in that order; choose with `--port-scanner nmap`. All TCP ports are searched.
+UDP ports are not, so give those yourself.
+
+With ports, or with the output of any of these programs, it starts at once:
 
 ```bash
 rustscan -a 10.0.0.5 -g | porthound scan -i -
@@ -138,8 +155,8 @@ how logins are protected.
 | Inside Windows | Missing monthly updates, outdated programs, unsafe settings, Active Directory problems |
 | Whole network | Shared keys, unsigned SMB, default logins, clear-text logins, mixed versions |
 
-[docs/CHECKS.md](docs/CHECKS.md) lists every check. Web servers are identified, not
-tested. Use a web scanner such as [Vane](https://github.com/sudor-io/vane) for those.
+[docs/CHECKS.md](docs/CHECKS.md) lists every check. Web servers are identified and
+checked for logins over plain HTTP, but not tested further. Use a web scanner such as [Vane](https://github.com/sudor-io/vane) for those.
 
 ## Options
 
@@ -184,7 +201,7 @@ PortHound is new. Know these before you rely on it:
 - No login over WinRM, to Windows servers that require SMB encryption, or to domains with
   NTLM turned off.
 - No update data for SUSE Enterprise, Fedora, Oracle Linux, Amazon Linux or CentOS.
-- CVE matching by version covers 66 products.
+- CVE matching by version covers 70 products.
 - UDP covers DNS, Kerberos, NTP, NetBIOS, SNMP, IPMI, SQL Server Browser and Memcached.
 - Commercial scanners have far more checks.
 

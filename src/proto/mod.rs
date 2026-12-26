@@ -55,3 +55,48 @@ pub fn from_utf16(b: &[u8]) -> String {
 pub fn filetime(t: u64) -> Option<u64> {
     (t / 10_000_000).checked_sub(11_644_473_600)
 }
+
+/// Seconds that a server's clock is ahead of ours. Takes times such as 20261225020436.0Z.
+pub fn clock_offset(s: &str) -> Option<i64> {
+    Some(utc(s)? - crate::model::now() as i64)
+}
+
+fn utc(s: &str) -> Option<i64> {
+    let n = |a: usize, b: usize| {
+        s.get(a..b)
+            .filter(|x| x.bytes().all(|c| c.is_ascii_digit()))?
+            .parse::<i64>()
+            .ok()
+    };
+    let (y, m, d) = (n(0, 4)?, n(4, 6)?, n(6, 8)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Days since 1970, counting years from March so that leap days come last.
+    let (y, m) = if m < 3 { (y - 1, m + 9) } else { (y, m - 3) };
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 1 - 719_468;
+    Some(days * 86400 + n(8, 10)? * 3600 + n(10, 12)? * 60 + n(12, 14)?)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dates() {
+        for (s, t) in [
+            ("19700101000000Z", 0),
+            ("20000229235959Z", 951_868_799),
+            ("20261225020436.0Z", 1_798_164_276),
+        ] {
+            assert_eq!(super::utc(s), Some(t), "{s}");
+        }
+        for s in [
+            "",
+            "2026",
+            "20261325020436Z",
+            "2026122502é436Z",
+            "+0261225020436Z",
+        ] {
+            assert_eq!(super::utc(s), None, "{s}");
+        }
+    }
+}

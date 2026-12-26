@@ -30,6 +30,9 @@ What PortHound looks for. **Intrusive** checks run only with `--intrusive`. Run
 | `rdp-standard-security` | RDP accepts old RDP encryption | medium |
 | `windows-host-disclosure` | Windows host and domain names are visible without a login | info |
 | `msrpc-endpoint-list` | RPC endpoint list is readable without a login | low |
+| `msrpc-print-spooler` | Print spooler is reachable over the network | low |
+| `msrpc-deployment-services` | Windows Deployment Services is reachable over the network | low |
+| `adcs-web-enrollment` | Certificate enrollment site accepts Windows logins | medium |
 | `winrm-basic-without-tls` | WinRM accepts plain passwords without encryption | high |
 
 ## Databases
@@ -61,6 +64,7 @@ What PortHound looks for. **Intrusive** checks run only with `--intrusive`. Run
 | `ssh-no-login` | SSH lets anyone in | critical |
 | `ftp-anonymous` | FTP allows anonymous login | medium |
 | `ftp-no-tls` | FTP does not offer encryption | medium |
+| `http-login-without-tls` | Web login is not encrypted | medium |
 | `telnet-cleartext` | Telnet is in use | medium |
 | `vnc-no-auth` | VNC needs no password | critical |
 | `vnc-weak-auth` | VNC uses weak authentication | medium |

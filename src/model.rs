@@ -159,6 +159,21 @@ pub struct PortResult {
     pub checks: Vec<CheckResult>,
 }
 
+/// What one address told us about itself, on all its ports together.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Machine {
+    pub ip: IpAddr,
+    pub details: Vec<Detail>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Detail {
+    /// Stays the same between versions. The label is for people and may change.
+    pub id: String,
+    pub label: String,
+    pub values: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Report {
     pub schema: u32,
@@ -170,6 +185,9 @@ pub struct Report {
     pub complete: bool,
     pub notes: Vec<String>,
     pub findings: Vec<Finding>,
+    /// Missing in reports from version 0.1.0.
+    #[serde(default)]
+    pub machines: Vec<Machine>,
     pub ports: Vec<PortResult>,
 }
 

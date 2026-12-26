@@ -325,12 +325,21 @@ async fn mssql_ask(c: &mut Conn) -> Result<(String, u8)> {
 
 pub async fn mssql_probe(mut c: Conn) -> Result<Service> {
     let (v, _) = mssql_ask(&mut c).await?;
-    Ok(svc(
-        "mssql",
-        "Microsoft SQL Server",
-        Some(v),
-        "microsoft:sql_server",
-    ))
+    let cpe = mssql_cpe(&v);
+    Ok(svc("mssql", "Microsoft SQL Server", Some(v), cpe))
+}
+
+/// NVD lists each release as its own product. Older ones are not in the database, so the
+/// report says their flaws are not known.
+fn mssql_cpe(v: &str) -> &'static str {
+    match v.split('.').next() {
+        Some("13") => "microsoft:sql_server_2016",
+        Some("14") => "microsoft:sql_server_2017",
+        Some("15") => "microsoft:sql_server_2019",
+        Some("16") => "microsoft:sql_server_2022",
+        Some("17") => "microsoft:sql_server_2025",
+        _ => "microsoft:sql_server",
+    }
 }
 
 pub async fn mssql(c: &Ctx) -> Result<()> {

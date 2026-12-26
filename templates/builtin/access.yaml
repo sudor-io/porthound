@@ -254,3 +254,20 @@ tests:
   - { facts: {"x11.open": true}, expect: fires }
   - { facts: {"x11.open": false}, expect: silent }
   - { facts: {}, expect: unknown }
+---
+format: 1
+id: http-login-without-tls
+info:
+  name: "Web login is not encrypted"
+  severity: medium
+  safety: safe
+  description: "The web server asks for a password over plain HTTP. Anyone who can watch the network can read it."
+  fix: "Serve the login over HTTPS only, and send plain HTTP visitors there."
+requires:
+  service: [http]
+match: {"fact": "http.login_without_tls", "equals": true}
+evidence: [http.login_type, http.login_path]
+tests:
+  - { facts: {"http.login_without_tls": true}, expect: fires }
+  - { facts: {"http.login_without_tls": false}, expect: silent }
+  - { facts: {}, expect: unknown }

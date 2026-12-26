@@ -21,6 +21,7 @@ open ports -> scope -> identify -> TLS -> service module -> login -> templates -
 | Path | Job |
 |---|---|
 | `src/input.rs` | Reads other scanners' output |
+| `src/ports.rs` | Starts an installed port scanner for hosts given without ports |
 | `src/net.rs` | The only code that opens connections; enforces scope and limits |
 | `src/identify.rs`, `data/fingerprints.yaml` | Recognise services |
 | `src/proto/` | One client for each protocol |

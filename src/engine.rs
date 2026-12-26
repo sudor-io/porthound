@@ -46,6 +46,8 @@ pub struct Ctx {
     facts: Mutex<Facts>,
     /// Installed programs (name, version), read after a login.
     pub apps: Mutex<Vec<(String, String)>>,
+    /// Domains that other ports on this host told us about.
+    pub zones: Mutex<Vec<String>>,
 }
 
 impl Ctx {
@@ -57,6 +59,7 @@ impl Ctx {
             svc: Mutex::new(s),
             facts: Default::default(),
             apps: Default::default(),
+            zones: Default::default(),
         }
     }
     pub fn set(&self, k: &str, v: impl serde::Serialize) {
@@ -170,9 +173,11 @@ async fn port(
     tpl: Arc<Vec<Template>>,
     db: Arc<Option<VulnDb>>,
     slot: Arc<Mutex<Slot>>,
+    zones: Vec<String>,
 ) {
     let (responded, s) = identify::run(&net, &t).await;
     let c = Arc::new(Ctx::new(net, t, opts, s));
+    *c.zones.lock().unwrap() = zones;
     {
         let mut l = slot.lock().unwrap();
         l.ctx = Some(c.clone());
@@ -279,7 +284,9 @@ async fn port(
                 None => note(
                     "cve-match",
                     Outcome::Unknown,
-                    Some(format!("{cpe} is not in the vulnerability database")),
+                    Some(format!(
+                        "{cpe} is not in the vulnerability database; 'porthound db update' may add it"
+                    )),
                 ),
                 Some(None) => note("cve-match", Outcome::Clear, None),
                 Some(Some(f)) => {
@@ -296,6 +303,49 @@ async fn port(
         );
     }
     slot.lock().unwrap().done = true;
+}
+
+/// Ports that the RPC list shows, but that were not among the targets.
+fn not_scanned(ports: &[PortResult]) -> Vec<String> {
+    let mut out: BTreeMap<IpAddr, std::collections::BTreeSet<u64>> = BTreeMap::new();
+    for p in ports {
+        let l = p.facts.get("msrpc.tcp_ports").and_then(|v| v.as_array());
+        for n in l.into_iter().flatten().filter_map(|n| n.as_u64()) {
+            let given =
+                |q: &PortResult| q.ip == p.ip && u64::from(q.port) == n && q.proto == Proto::Tcp;
+            if !ports.iter().any(given) {
+                out.entry(p.ip).or_default().insert(n);
+            }
+        }
+    }
+    out.into_iter()
+        .map(|(ip, l)| {
+            let l: Vec<_> = l.iter().map(u64::to_string).collect();
+            format!(
+                "{ip}: RPC also uses tcp {}, not in the list of ports to scan",
+                l.join(", ")
+            )
+        })
+        .collect()
+}
+
+fn domains(slots: &[Arc<Mutex<Slot>>]) -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for s in slots {
+        let Some(c) = s.lock().unwrap().ctx.clone() else {
+            continue;
+        };
+        let f = c.facts();
+        for k in ["windows.dns_domain", "windows.forest"] {
+            out.extend(
+                f.get(k)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_lowercase)
+                    .filter(|d| d.contains('.')),
+            );
+        }
+    }
+    out.into_iter().collect()
 }
 
 pub async fn scan(
@@ -335,10 +385,31 @@ pub async fn scan(
             );
             async move {
                 let n = ports.len();
-                let all = futures::stream::iter(ports)
-                    .for_each_concurrent(opts.ports_at_once.max(1), |(t, s)| {
-                        port(net.clone(), t, opts.clone(), tpl.clone(), db.clone(), s)
-                    });
+                // DNS goes last, because the other ports tell us which domains to ask it for.
+                let (dns, first): (Vec<_>, Vec<_>) =
+                    ports.into_iter().partition(|(t, _)| t.port == 53);
+                let wave = |l: Vec<(Target, Arc<Mutex<Slot>>)>, zones: Vec<String>| {
+                    let (net, opts, tpl, db) = (&net, &opts, &tpl, &db);
+                    futures::stream::iter(l).for_each_concurrent(
+                        opts.ports_at_once.max(1),
+                        move |(t, s)| {
+                            port(
+                                net.clone(),
+                                t,
+                                opts.clone(),
+                                tpl.clone(),
+                                db.clone(),
+                                s,
+                                zones.clone(),
+                            )
+                        },
+                    )
+                };
+                let all = async {
+                    let seen: Vec<_> = first.iter().map(|(_, s)| s.clone()).collect();
+                    wave(first, vec![]).await;
+                    wave(dns, domains(&seen)).await;
+                };
                 if tokio::time::timeout(opts.host_time, all).await.is_err() {
                     late.lock().unwrap().push(format!(
                         "{h} ({ip}): time limit reached, some checks did not run"
@@ -397,6 +468,7 @@ pub async fn scan(
             ports.len()
         ));
     }
+    notes.extend(not_scanned(&ports));
     findings.extend(crate::correlate::run(&ports));
     findings.sort_by(|a, b| {
         b.severity
@@ -415,12 +487,37 @@ pub async fn scan(
         complete,
         notes,
         findings,
+        machines: crate::report::machines(&ports),
         ports,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ports_not_scanned() {
+        use crate::model::*;
+        let port = |ip: &str, port, l: &[u16]| PortResult {
+            host: ip.into(),
+            ip: ip.parse().unwrap(),
+            port,
+            proto: Proto::Tcp,
+            responded: true,
+            service: Service::default(),
+            facts: [("msrpc.tcp_ports".to_string(), l.into())].into(),
+            checks: vec![],
+        };
+        let l = [
+            port("10.0.0.1", 135, &[49664, 52170]),
+            port("10.0.0.1", 49664, &[]),
+            port("10.0.0.2", 52170, &[]),
+        ];
+        assert_eq!(
+            super::not_scanned(&l),
+            ["10.0.0.1: RPC also uses tcp 52170, not in the list of ports to scan"]
+        );
+    }
+
     #[test]
     fn public_addresses() {
         for (a, w) in [

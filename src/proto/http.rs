@@ -13,6 +13,8 @@ pub struct Response {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
     pub body: String,
+    /// False when the end of the page may be missing.
+    pub complete: bool,
 }
 
 fn one_line(s: &str) -> String {
@@ -73,28 +75,39 @@ pub fn parse(b: &[u8]) -> Result<Response> {
             .or_insert_with(|| clean(v, 1000));
     }
     let raw = end.map(|e| &b[e + 4..]).unwrap_or_default();
-    let body = if headers
+    let (body, ended) = if headers
         .get("transfer-encoding")
         .is_some_and(|t| t.to_lowercase().contains("chunked"))
     {
-        dechunk(raw)
+        let (body, ended) = dechunk(raw);
+        (body, Some(ended))
     } else {
-        raw.to_vec()
+        let length = headers
+            .get("content-length")
+            .and_then(|n| n.parse::<usize>().ok());
+        (raw.to_vec(), length.map(|n| raw.len() >= n))
     };
+    let body = String::from_utf8_lossy(&body).to_string();
     Ok(Response {
         status,
+        complete: end.is_some()
+            && ended.unwrap_or_else(|| body.to_ascii_lowercase().contains("</html")),
         headers,
-        body: String::from_utf8_lossy(&body).to_string(),
+        body,
     })
 }
 
-fn dechunk(mut b: &[u8]) -> Vec<u8> {
+/// The body, and whether its last chunk arrived.
+fn dechunk(mut b: &[u8]) -> (Vec<u8>, bool) {
     let mut out = vec![];
     while let Some(i) = b.windows(2).position(|w| w == b"\r\n") {
         let n = std::str::from_utf8(&b[..i])
             .ok()
             .and_then(|s| usize::from_str_radix(s.split(';').next()?.trim(), 16).ok());
-        let Some(n) = n.filter(|n| *n > 0) else { break };
+        if n == Some(0) {
+            return (out, true);
+        }
+        let Some(n) = n else { break };
         let rest = &b[i + 2..];
         out.extend(&rest[..n.min(rest.len())]);
         match n.checked_add(2).and_then(|n| rest.get(n..)) {
@@ -102,7 +115,201 @@ fn dechunk(mut b: &[u8]) -> Vec<u8> {
             None => break,
         }
     }
-    out
+    (out, false)
+}
+
+/// The ways to log in that the server offers with a 401 answer.
+fn login_methods(r: &Response) -> Vec<&'static str> {
+    let offer = r
+        .headers
+        .get("www-authenticate")
+        .filter(|_| r.status == 401)
+        .map(|a| a.to_lowercase())
+        .unwrap_or_default();
+    ["Negotiate", "NTLM", "Kerberos", "Basic", "Digest", "Bearer"]
+        .into_iter()
+        .filter(|m| {
+            // Only at the start of an offer: a realm can have any text.
+            offer
+                .split(',')
+                .any(|o| o.split_whitespace().next() == Some(&m.to_lowercase()))
+        })
+        .collect()
+}
+
+fn asks_windows(r: &Response) -> bool {
+    r.status == 401
+        && r.headers.get("www-authenticate").is_some_and(|a| {
+            let a = a.to_lowercase();
+            a.contains("ntlm") || a.contains("negotiate")
+        })
+}
+
+/// Is the certificate enrollment site here? None when every page asks for a login, because
+/// then this page asking for one says nothing.
+fn enrollment(root: &Response, page: &Response, miss: Option<&Response>) -> Option<bool> {
+    if !asks_windows(page) {
+        return (page.status != 401 && page.status < 500).then_some(false);
+    }
+    (!asks_windows(root) && miss.is_some_and(|m| m.status == 404)).then_some(true)
+}
+
+/// Windows names from the login handshake, and the certificate enrollment site.
+async fn windows_login(c: &Ctx, r: &Response, miss: Option<&Response>) {
+    if !r.headers.get("server").is_some_and(|s| s.contains("IIS")) {
+        c.set("http.certificate_enrollment", false);
+        return;
+    }
+    let mut ask = asks_windows(r).then(|| "/".to_string());
+    if let Ok(k) = c.conn().await {
+        if let Ok(p) = request(k, "GET", &c.t.host, "/certsrv/", &[]).await {
+            c.opt("http.certificate_enrollment", enrollment(r, &p, miss));
+            if ask.is_none() && asks_windows(&p) {
+                ask = Some("/certsrv/".into());
+            }
+        }
+    }
+    let Some(path) = ask else { return };
+    let token = base64::engine::general_purpose::STANDARD.encode(ntlm::negotiate());
+    let login = [("Authorization".to_string(), format!("NTLM {token}"))];
+    let Ok(k) = c.conn().await else { return };
+    let Ok(p) = request(k, "GET", &c.t.host, &path, &login).await else {
+        return;
+    };
+    let names = p.headers.get("www-authenticate").and_then(|h| {
+        let t = h.split("NTLM ").nth(1)?.split(',').next()?.trim();
+        ntlm::parse(&base64::engine::general_purpose::STANDARD.decode(t).ok()?)
+    });
+    if let Some(n) = names {
+        ntlm::store(c, &n);
+    }
+}
+
+fn asks_basic(r: &Response) -> bool {
+    r.status == 401
+        && r.headers
+            .get("www-authenticate")
+            .is_some_and(|a| a.to_lowercase().contains("basic"))
+}
+
+/// Does the page have a password field? Forms that a script builds are not seen.
+fn has_password_field(body: &str) -> bool {
+    body.to_ascii_lowercase()
+        .split("<input")
+        .skip(1)
+        .any(|rest| {
+            let tag = rest.split('>').next().unwrap_or_default();
+            let tag = tag.replace(['"', '\''], " ");
+            let words: Vec<&str> = tag.split('=').map(str::trim).collect();
+            words.windows(2).any(|w| {
+                w[0].split_whitespace().last() == Some("type")
+                    && w[1]
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|v| v.trim_end_matches('/') == "password")
+            })
+        })
+}
+
+#[derive(Debug, PartialEq)]
+enum Next {
+    /// Another page on this same port.
+    Here(String),
+    /// The server sends visitors to HTTPS.
+    Encrypted,
+    /// Another machine or port, which may be out of scope.
+    Elsewhere,
+}
+
+fn redirect(location: &str, host: &str, port: u16, path: &str) -> Next {
+    let l = location.split('#').next().unwrap_or_default().trim();
+    let low = l.to_ascii_lowercase();
+    if low.starts_with("https://") {
+        return Next::Encrypted;
+    }
+    let rest = if low.starts_with("http://") {
+        Some(&l[7..])
+    } else {
+        l.strip_prefix("//")
+    };
+    if let Some(rest) = rest {
+        let (site, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+        let bare = host.trim_matches(['[', ']']);
+        let name = if bare.contains(':') {
+            format!("[{bare}]")
+        } else {
+            bare.to_string()
+        };
+        let same = site.eq_ignore_ascii_case(&format!("{name}:{port}"))
+            || port == 80 && site.eq_ignore_ascii_case(&name);
+        return match (same, tail.starts_with('/')) {
+            (false, _) => Next::Elsewhere,
+            (true, true) => Next::Here(tail.into()),
+            (true, false) => Next::Here(format!("/{tail}")),
+        };
+    }
+    let page = path.split('?').next().unwrap_or("/");
+    Next::Here(if l.starts_with('/') {
+        l.into()
+    } else if l.is_empty() || l.starts_with('?') {
+        format!("{page}{l}")
+    } else if low
+        .split(['/', '?'])
+        .next()
+        .is_some_and(|x| x.contains(':'))
+    {
+        return Next::Elsewhere;
+    } else {
+        format!("{}/{l}", page.rsplit_once('/').map_or("", |x| x.0))
+    })
+}
+
+/// Follows the start page to a login. An unclear answer leaves the fact unset.
+async fn login_without_tls(c: &Ctx, mut r: Response) {
+    const FACT: &str = "http.login_without_tls";
+    if c.service().tls {
+        c.set(FACT, false);
+        return;
+    }
+    let mut path = "/".to_string();
+    for left in (0..=3).rev() {
+        let kind = if asks_basic(&r) {
+            Some("basic")
+        } else if has_password_field(&r.body) {
+            Some("form")
+        } else {
+            None
+        };
+        if let Some(kind) = kind {
+            c.set("http.login_type", kind);
+            c.set("http.login_path", clean(&path, 200));
+            c.set(FACT, true);
+            return;
+        }
+        let location = r
+            .headers
+            .get("location")
+            .filter(|_| matches!(r.status, 301 | 302 | 303 | 307 | 308));
+        let Some(location) = location else {
+            if r.complete && r.status < 500 {
+                c.set(FACT, false);
+            }
+            return;
+        };
+        match redirect(location, &c.t.host, c.t.port, &path) {
+            Next::Here(p) if left > 0 => path = p,
+            Next::Encrypted => {
+                c.set(FACT, false);
+                return;
+            }
+            _ => return,
+        }
+        let Ok(conn) = c.conn().await else { return };
+        match request(conn, "GET", &c.t.host, &path, &[]).await {
+            Ok(n) => r = n,
+            Err(_) => return,
+        }
+    }
 }
 
 pub async fn probe(c: Conn, host: &str, port: u16) -> Result<Service> {
@@ -157,14 +364,9 @@ pub async fn probe(c: Conn, host: &str, port: u16) -> Result<Service> {
 pub async fn run(c: &Ctx) -> Result<()> {
     let r = request(c.conn().await?, "GET", &c.t.host, "/", &[]).await?;
     c.set("http.status", r.status);
-    c.set(
-        "http.basic_login",
-        r.status == 401
-            && r.headers
-                .get("www-authenticate")
-                .is_some_and(|a| a.to_lowercase().contains("basic")),
-    );
+    c.set("http.basic_login", asks_basic(&r));
     c.opt("http.server", r.headers.get("server").cloned());
+    c.set("http.login_methods", login_methods(&r));
     c.opt("http.powered_by", r.headers.get("x-powered-by").cloned());
     // Software behind the web server, when it says its name and version.
     let mut parts: Vec<(String, String)> = vec![];
@@ -200,6 +402,10 @@ pub async fn run(c: &Ctx) -> Result<()> {
                 .map(|v| ("Kibana".to_string(), clean(v, 30))),
         );
     }
+    c.opt(
+        "http.aspnet",
+        r.headers.get("x-aspnet-version").map(|v| clean(v, 40)),
+    );
     let miss = request(
         c.conn().await?,
         "GET",
@@ -207,10 +413,11 @@ pub async fn run(c: &Ctx) -> Result<()> {
         "/porthound-no-such-page",
         &[],
     )
-    .await;
+    .await
+    .ok();
+    windows_login(c, &r, miss.as_ref()).await;
     parts.extend(
-        miss.ok()
-            .and_then(|m| word(&m.body, "Apache Tomcat/"))
+        miss.and_then(|m| word(&m.body, "Apache Tomcat/"))
             .map(|v| ("Apache Tomcat".to_string(), v)),
     );
     if r.headers
@@ -244,6 +451,7 @@ pub async fn run(c: &Ctx) -> Result<()> {
             c.opt("http.title", r.body.get(t..e.max(t)).map(|x| clean(x, 200)));
         }
     }
+    login_without_tls(c, r).await;
     Ok(())
 }
 
@@ -365,5 +573,79 @@ mod tests {
         .unwrap();
         assert_eq!(bad.body, "abc");
         assert!(super::parse(b"HTTP/1.1").is_err());
+    }
+
+    #[test]
+    fn knows_when_a_page_is_cut_off() {
+        let complete = |b: &[u8]| super::parse(b).unwrap().complete;
+        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
+        assert!(complete(chunked));
+        assert!(!complete(&chunked[..chunked.len() - 5]));
+        assert!(complete(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nab"));
+        assert!(!complete(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nab"));
+        assert!(complete(b"HTTP/1.0 200 OK\r\n\r\n<html></html>"));
+        assert!(!complete(b"HTTP/1.0 200 OK\r\n\r\n<html>"));
+    }
+
+    #[test]
+    fn finds_enrollment_site() {
+        let page = |s: &str| super::parse(format!("HTTP/1.1 {s}\r\n\r\n").as_bytes()).unwrap();
+        let (ok, gone) = (page("200 OK"), page("404 X"));
+        let login = page("401 X\r\nWWW-Authenticate: Negotiate\r\nWWW-Authenticate: NTLM");
+        assert_eq!(super::login_methods(&login), ["Negotiate", "NTLM"]);
+        let realm = page("401 X\r\nWWW-Authenticate: Basic realm=\"digest ntlm\"");
+        assert_eq!(super::login_methods(&realm), ["Basic"]);
+        assert!(super::login_methods(&ok).is_empty());
+        let f = super::enrollment;
+        assert_eq!(f(&ok, &login, Some(&gone)), Some(true));
+        assert_eq!(f(&ok, &gone, Some(&gone)), Some(false));
+        // Everything asks for a login, or we could not compare.
+        assert_eq!(f(&login, &login, Some(&login)), None);
+        assert_eq!(f(&ok, &login, Some(&login)), None);
+        assert_eq!(f(&ok, &login, None), None);
+        assert_eq!(f(&ok, &page("503 X"), Some(&gone)), None);
+    }
+
+    #[test]
+    fn finds_password_fields() {
+        for yes in [
+            r#"<input type="password" name="p">"#,
+            "<INPUT name=p TYPE = 'Password'/>",
+            "<input id=a><input type=password/>",
+        ] {
+            assert!(super::has_password_field(yes), "{yes}");
+        }
+        for no in [
+            r#"<input type="text" name="password">"#,
+            r#"<input data-type="password">"#,
+            "<p>type=password</p>",
+            "<input",
+            "",
+        ] {
+            assert!(!super::has_password_field(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn follows_only_this_port() {
+        use super::Next::*;
+        let go = |l: &str| super::redirect(l, "10.0.0.5", 8080, "/a/b?x=1");
+        assert_eq!(go("/login#top"), Here("/login".into()));
+        assert_eq!(go("login"), Here("/a/login".into()));
+        assert_eq!(go("?y=2"), Here("/a/b?y=2".into()));
+        assert_eq!(go("HTTP://10.0.0.5:8080/in"), Here("/in".into()));
+        assert_eq!(go("//10.0.0.5:8080?q"), Here("/?q".into()));
+        assert_eq!(go("https://10.0.0.5/login"), Encrypted);
+        for l in [
+            "http://10.0.0.5/login",
+            "http://10.0.0.5:8080@evil.test/",
+            "//evil.test/login",
+            "ftp://10.0.0.5/",
+            "javascript:x",
+        ] {
+            assert_eq!(go(l), Elsewhere, "{l}");
+        }
+        let v6 = super::redirect("http://[::1]/x", "::1", 80, "/");
+        assert_eq!(v6, Here("/x".into()));
     }
 }

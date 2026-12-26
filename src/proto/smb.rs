@@ -10,6 +10,8 @@ use crate::{
 use anyhow::{Context, Result, anyhow, bail};
 use std::net::IpAddr;
 
+/// Windows without SMB1 wants its real name here, which we may not know.
+const REFUSED_NAME: &str = "NetBIOS session refused";
 const MORE: u32 = 0xc000_0016;
 
 async fn open(net: &Net, ip: IpAddr, port: u16) -> Result<Conn> {
@@ -27,8 +29,10 @@ async fn open(net: &Net, ip: IpAddr, port: u16) -> Result<Conn> {
         m.extend(enc("*SMBSERVER", 0x20));
         m.extend(enc("PORTHOUND", 0));
         c.send(&m).await?;
-        if c.exact(4).await?[0] != 0x82 {
-            bail!("NetBIOS session refused");
+        match c.exact(4).await?[0] {
+            0x82 => {}
+            0x83 => bail!(REFUSED_NAME),
+            _ => bail!("not NetBIOS"),
         }
     }
     Ok(c)
@@ -368,7 +372,16 @@ pub async fn probe(net: &Net, ip: IpAddr, port: u16) -> Result<Service> {
         name: "smb".into(),
         ..Default::default()
     };
-    let mut s = Session::new(open(net, ip, port).await?);
+    let c = match open(net, ip, port).await {
+        Err(e) if e.to_string() == REFUSED_NAME => {
+            return Ok(Service {
+                name: "netbios-ssn".into(),
+                ..Default::default()
+            });
+        }
+        c => c?,
+    };
+    let mut s = Session::new(c);
     if negotiate(&mut s, &[0x202, 0x210, 0x300, 0x302, 0x311])
         .await
         .is_ok()
@@ -485,6 +498,10 @@ async fn null_session(c: &Ctx) -> Result<()> {
     {
         c.set("smb.null_accounts_readable", false);
         return Ok(());
+    }
+    // Extra information only, so a refusal is not worth a note.
+    if let Ok(sid) = winrpc::domain_sid(&mut s, &c.t.ip.to_string()).await {
+        c.set("windows.domain_sid", sid);
     }
     match winrpc::accounts(&mut s, &c.t.ip.to_string()).await {
         Ok(a) => {

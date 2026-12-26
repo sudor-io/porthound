@@ -45,7 +45,7 @@ info:
 requires:
   service: [smb]
 match: {"all": [{"fact": "smb.null_session", "equals": true}, {"fact": "smb.null_shares_listed", "equals": false}]}
-evidence: [smb.guest, windows.computer]
+evidence: [smb.guest, windows.computer, windows.domain_sid]
 tests:
   - { facts: {"smb.null_session": true, "smb.null_shares_listed": false}, expect: fires }
   - { facts: {"smb.null_session": false}, expect: silent }
@@ -165,7 +165,7 @@ info:
 requires:
   service: [msrpc]
 match: {"fact": "msrpc.endpoint_mapper", "equals": true}
-evidence: [msrpc.endpoint_mapper, msrpc.endpoint_count, msrpc.endpoints]
+evidence: [msrpc.endpoint_count, msrpc.services]
 tests:
   - { facts: {"msrpc.endpoint_mapper": true}, expect: fires }
   - { facts: {"msrpc.endpoint_mapper": false}, expect: silent }
@@ -187,4 +187,55 @@ tests:
   - { facts: {"winrm.basic": true, "service.tls": false}, expect: fires }
   - { facts: {"winrm.basic": false}, expect: silent }
   - { facts: {"winrm.basic": true, "service.tls": true}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: msrpc-print-spooler
+info:
+  name: "Print spooler is reachable over the network"
+  severity: low
+  safety: safe
+  description: "The print spooler has had serious flaws, and a domain user can use it to make this machine log in to another one. PortHound found the service, but did not test it for flaws."
+  fix: "Turn the Print Spooler service off where nobody prints, above all on domain controllers."
+requires:
+  service: [msrpc]
+match: {"fact": "msrpc.print_spooler", "equals": true}
+evidence: [msrpc.print_spooler_at]
+tests:
+  - { facts: {"msrpc.print_spooler": true}, expect: fires }
+  - { facts: {"msrpc.print_spooler": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: msrpc-deployment-services
+info:
+  name: "Windows Deployment Services is reachable over the network"
+  severity: low
+  safety: safe
+  description: "This service installs Windows over the network. Its answer files can contain passwords. PortHound found the service, but did not ask it for files."
+  fix: "Limit it to the installation network, turn off unattended installation, and keep passwords out of answer files."
+requires:
+  service: [msrpc]
+match: {"fact": "msrpc.deployment_services", "equals": true}
+evidence: [msrpc.deployment_services_at]
+tests:
+  - { facts: {"msrpc.deployment_services": true}, expect: fires }
+  - { facts: {"msrpc.deployment_services": false}, expect: silent }
+  - { facts: {}, expect: unknown }
+---
+format: 1
+id: adcs-web-enrollment
+info:
+  name: "Certificate enrollment site accepts Windows logins"
+  severity: medium
+  safety: safe
+  description: "Without extra protection, an attacker can forward another login to this site and receive a certificate for that account. PortHound found the site, but did not test the protection."
+  fix: "Turn on Extended Protection and require HTTPS, or remove the web enrollment role."
+requires:
+  service: [http]
+match: {"fact": "http.certificate_enrollment", "equals": true}
+evidence: [http.server]
+tests:
+  - { facts: {"http.certificate_enrollment": true}, expect: fires }
+  - { facts: {"http.certificate_enrollment": false}, expect: silent }
   - { facts: {}, expect: unknown }

@@ -87,6 +87,7 @@ enum Probe {
     Oracle,
     Msrpc,
     Kerberos,
+    Adws,
 }
 use Probe::*;
 
@@ -124,6 +125,7 @@ fn hints(port: u16) -> &'static [Probe] {
         5432 | 5433 => &[Postgres],
         6000..=6010 => &[X11],
         6379 | 6380 => &[Redis],
+        9389 => &[Adws],
         11211 => &[Memcached],
         27017..=27019 => &[Mongo],
         _ => &[],
@@ -149,6 +151,8 @@ fn usual(port: u16, proto: Proto) -> &'static str {
         (143 | 993, _) => "imap",
         (161, Proto::Udp) => "snmp",
         (389 | 636 | 3268 | 3269, _) => "ldap",
+        (464, _) => "kpasswd",
+        (593, _) => "msrpc-http",
         (623, Proto::Udp) => "ipmi",
         (873, _) => "rsync",
         (1433, _) => "mssql",
@@ -179,7 +183,7 @@ async fn run_probe(net: &Net, t: &Target, p: Probe, tls: bool) -> Result<Service
     if tls
         && matches!(
             p,
-            Smb | Rdp | Postgres | Mssql | Msrpc | Rpc | Oracle | X11 | Kerberos | Dns
+            Smb | Rdp | Postgres | Mssql | Msrpc | Rpc | Oracle | X11 | Kerberos | Dns | Adws
         )
     {
         bail!("not used inside TLS");
@@ -221,6 +225,7 @@ async fn run_probe(net: &Net, t: &Target, p: Probe, tls: bool) -> Result<Service
             }
             Ok(infra::dns_service(&r))
         }
+        Adws => infra::adws_probe(c).await,
         Kerberos => {
             let r = infra::krb_tcp(&mut c).await?;
             if infra::krb_error(&r).is_none() {
@@ -239,6 +244,16 @@ async fn run_probe(net: &Net, t: &Target, p: Probe, tls: bool) -> Result<Service
 async fn layer(net: &Net, t: &Target, tls: bool, first: Option<Conn>) -> Option<Service> {
     let hint = hints(t.port);
     let mut unknown = None;
+    let mut first = first;
+    // Windows gives these ports to RPC, which stays silent when asked anything else. Trying
+    // it first saves many seconds on each one.
+    let rpc = !tls && (t.port >= 49152 || t.port == 5040);
+    if rpc {
+        first = None;
+        if let Ok(s) = run_probe(net, t, Msrpc, tls).await {
+            return Some(s);
+        }
+    }
     if hint.is_empty() || tls {
         // Reuse the connection that proved the port is open: some servers block
         // clients that open several and drop them.
@@ -273,7 +288,10 @@ async fn layer(net: &Net, t: &Target, tls: bool, first: Option<Conn>) -> Option<
             Err(_) => {}
         }
     }
-    let rest: Vec<_> = ALL.iter().filter(|p| !hint.contains(p)).collect();
+    let rest: Vec<_> = ALL
+        .iter()
+        .filter(|p| !hint.contains(p) && !(rpc && **p == Msrpc))
+        .collect();
     for group in rest.chunks(4) {
         let r = futures::future::join_all(group.iter().map(|p| run_probe(net, t, **p, tls))).await;
         if let Some(s) = r.into_iter().flatten().next() {

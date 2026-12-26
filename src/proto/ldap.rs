@@ -226,6 +226,15 @@ pub async fn probe(c: Conn) -> Result<Service> {
     })
 }
 
+/// DC=corp,DC=lab becomes corp.lab.
+fn dns_name(dn: &str) -> String {
+    dn.to_lowercase()
+        .split(',')
+        .filter_map(|p| p.trim().strip_prefix("dc="))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 pub async fn run(c: &Ctx) -> Result<()> {
     let mut l = Ldap::new(c.conn().await?);
     let (_, e) = l.search("", 0, &any(), &["*", "+"], 1).await?;
@@ -251,17 +260,41 @@ pub async fn run(c: &Ctx) -> Result<()> {
     let ad = root.contains_key("defaultnamingcontext") && root.contains_key("dnshostname");
     c.set("ldap.active_directory", ad);
     if ad {
-        let d = first("defaultNamingContext")
-            .unwrap_or_default()
-            .to_lowercase();
         c.set(
             "windows.dns_domain",
-            d.split(',')
-                .filter_map(|p| p.trim().strip_prefix("dc="))
-                .collect::<Vec<_>>()
-                .join("."),
+            dns_name(&first("defaultNamingContext").unwrap_or_default()),
         );
         c.set("windows.domain_controller", true);
+        c.opt(
+            "windows.functional_level",
+            first("domainControllerFunctionality").map(|l| match l.as_str() {
+                "3" => "Windows Server 2008".into(),
+                "4" => "Windows Server 2008 R2".into(),
+                "5" => "Windows Server 2012".into(),
+                "6" => "Windows Server 2012 R2".into(),
+                "7" => "Windows Server 2016".into(),
+                "10" => "Windows Server 2025".into(),
+                _ => l,
+            }),
+        );
+        // CN=DC,CN=Servers,CN=SITE,CN=Sites,...
+        c.opt(
+            "windows.site",
+            first("serverName")
+                .and_then(|n| Some(n.split(',').nth(2)?.trim().strip_prefix("CN=")?.to_string())),
+        );
+        c.opt(
+            "windows.forest",
+            first("rootDomainNamingContext").map(|n| dns_name(&n)),
+        );
+        c.opt(
+            "ldap.global_catalog",
+            first("isGlobalCatalogReady").map(|v| v == "TRUE"),
+        );
+        c.opt(
+            "windows.clock_offset",
+            first("currentTime").and_then(|t| super::clock_offset(&t)),
+        );
         c.update(|s| s.product = Some("Active Directory".into()));
     }
     if !c.service().tls {

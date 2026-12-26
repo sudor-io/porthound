@@ -11,7 +11,7 @@ WANT = {
  "weak": {
   "21/tcp": "ftp-anonymous ftp-no-tls default-login", "22/tcp": SSHW + " default-login", "2222/tcp": "ssh-password-login",
   "25/tcp": "tls-legacy-version tls-certificate-expiring tls-certificate-self-signed",
-  "53/tcp": "dns-open-recursion dns-zone-transfer", "53/udp": "dns-open-recursion", "80/tcp": "",
+  "53/tcp": "dns-open-recursion dns-zone-transfer", "53/udp": "dns-open-recursion", "80/tcp": "", "8081/tcp": "http-login-without-tls",
   "111/tcp": "exposed-file-service rpcbind-program-list", "139/tcp": SMBW, "445/tcp": SMBW,
   "161/udp": "exposed-management snmp-default-community", "389/tcp": "exposed-directory ldap-anonymous-read ldap-no-starttls",
   "443/tcp": "tls-certificate-short-key tls-certificate-weak-signature tls-legacy-version tls-weak-cipher tls-certificate-expiring tls-certificate-self-signed",
@@ -22,7 +22,7 @@ WANT = {
   "11211/tcp": "exposed-database memcached-no-auth", "11211/udp": "memcached-udp-exposed",
   "6380/tcp": "exposed-database default-login", "1884/tcp": "default-login", "5902/tcp": "exposed-remote-access default-login vnc-weak-auth", "5433/tcp": "exposed-database default-login tls-certificate-self-signed"},
  "strict": {
-  "21/tcp": "", "22/tcp": "", "53/tcp": "", "53/udp": "", "111/tcp": "exposed-file-service rpcbind-program-list",
+  "21/tcp": "", "22/tcp": "", "53/tcp": "", "53/udp": "", "80/tcp": "", "111/tcp": "exposed-file-service rpcbind-program-list",
   "139/tcp": "exposed-windows-service smb-null-session windows-host-disclosure", "445/tcp": "exposed-windows-service smb-null-session windows-host-disclosure",
   "161/udp": "exposed-management", "389/tcp": "exposed-directory", "443/tcp": "", "873/tcp": "exposed-file-service", "1883/tcp": "",
   "3306/tcp": "exposed-database", "5432/tcp": "exposed-database", "6379/tcp": "exposed-database"},

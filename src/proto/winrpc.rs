@@ -132,6 +132,49 @@ pub async fn accounts(s: &mut Session, host: &str) -> Result<Accounts> {
     Ok(out)
 }
 
+const LSA: ([u8; 16], u16) = (
+    [
+        0x78, 0x57, 0x34, 0x12, 0x34, 0x12, 0xcd, 0xab, 0xef, 0x00, 0x01, 0x23, 0x45, 0x67, 0x89,
+        0xab,
+    ],
+    0,
+);
+
+/// The ID that starts every account ID in the domain. Windows domain controllers show it to
+/// anonymous sessions.
+pub async fn domain_sid(s: &mut Session, host: &str) -> Result<String> {
+    let mut p = s.pipe("lsarpc", LSA).await?;
+    let mut q = words(&[PTR]);
+    let n = utf16(&format!("\\\\{host}\0"));
+    q.extend(words(&[n.len() as u32 / 2, 0, n.len() as u32 / 2]));
+    q.extend(n);
+    pad(&mut q);
+    q.extend(words(&[24, 0, 0, 0, 0, 0, 0x0200_0000])); // whatever rights we have
+    let mut q = good(&p.call(44, &q).await?, "policy")?;
+    q.extend([5, 0]); // account domain
+    let r = good(&p.call(7, &q).await?, "policy")?;
+    sid(&r).context("bad policy reply")
+}
+
+fn sid(b: &[u8]) -> Option<String> {
+    let r = Rd(b);
+    if r.u32(0)? == 0 || r.u32(16)? == 0 {
+        return None;
+    }
+    let mut o = 20;
+    if r.u32(12)? != 0 {
+        let len = r.u32(o + 8)? as usize;
+        o = o.checked_add(12)?.checked_add(len.checked_mul(2)?)?;
+        o = o.checked_next_multiple_of(4)?;
+    }
+    let n = r.u8(o + 5)?.min(15) as usize;
+    let mut out = format!("S-{}-{}", r.u8(o + 4)?, r.b32(o + 8)?);
+    for i in 0..n {
+        out += &format!("-{}", r.u32(o + 12 + i * 4)?);
+    }
+    Some(out)
+}
+
 fn domains(b: &[u8]) -> Option<Vec<String>> {
     let r = Rd(b);
     let n = r.u32(8)?.min(50) as usize;
@@ -257,5 +300,21 @@ impl<'a> Registry<'a> {
 
     pub async fn close(&mut self, key: &[u8]) {
         let _ = self.p.call(5, key).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_sid() {
+        let mut b = super::words(&[1, 5, 0x0006_0004, 2, 3, 3, 0, 2]);
+        b.extend(super::utf16("AB"));
+        b.extend(super::words(&[4]));
+        b.extend([1, 4, 0, 0, 0, 0, 0, 5]);
+        b.extend(super::words(&[21, 1, 2, 3]));
+        assert_eq!(super::sid(&b).as_deref(), Some("S-1-5-21-1-2-3"));
+        for n in 0..b.len() {
+            assert_eq!(super::sid(&b[..n]), None);
+        }
     }
 }

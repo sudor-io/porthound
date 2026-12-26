@@ -40,7 +40,8 @@ P=$(ls -d /etc/postgresql/*/main); echo 'host all all 0.0.0.0/0 trust' > $P/pg_h
 slapd -h ldap:/// -u openldap -g openldap 2>/dev/null
 cat > /etc/nginx/nginx.conf <<C
 events {}
-http { server { listen 80; listen 443 ssl; ssl_certificate /lab/c.pem; ssl_certificate_key /lab/k.pem; ssl_protocols TLSv1 TLSv1.1 TLSv1.2; ssl_ciphers ALL:COMPLEMENTOFALL:@SECLEVEL=0; location / { return 200 "<title>Weak lab</title>"; } } }
+http { server { listen 80; listen 443 ssl; ssl_certificate /lab/c.pem; ssl_certificate_key /lab/k.pem; ssl_protocols TLSv1 TLSv1.1 TLSv1.2; ssl_ciphers ALL:COMPLEMENTOFALL:@SECLEVEL=0; location / { return 200 "<title>Weak lab</title>"; } }
+  server { listen 8081; location = / { return 302 /login; } location / { default_type text/html; return 200 "<form method=post><input name=u><input type=password name=p></form>"; } } }
 C
 nginx
 Xvnc :1 -SecurityTypes None -rfbport 5901 -listen tcp -ac -BlacklistThreshold 10000 >/dev/null 2>&1 &

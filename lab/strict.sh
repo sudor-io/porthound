@@ -21,7 +21,7 @@ echo "create user if not exists lab@'%' identified by 'lab' require ssl;" > /lab
 P=$(ls -d /etc/postgresql/*/main); echo 'hostssl all all 0.0.0.0/0 scram-sha-256' > $P/pg_hba.conf; install -o postgres -m 600 /lab/k.pem /lab/pg.pem; printf "listen_addresses='*'\nssl=on\nssl_cert_file='/lab/c.pem'\nssl_key_file='/lab/pg.pem'\n" >> $P/postgresql.conf; pg_ctlcluster $(basename $(dirname $P)) main start
 cat > /etc/nginx/nginx.conf <<C
 events {}
-http { server_tokens off; server { listen 443 ssl; ssl_certificate /lab/c.pem; ssl_certificate_key /lab/k.pem; ssl_protocols TLSv1.2 TLSv1.3; ssl_ciphers ECDHE-RSA-AES128-GCM-SHA256; } }
+http { server_tokens off; server { listen 80; return 301 https://\$host/login; } server { listen 443 ssl; ssl_certificate /lab/c.pem; ssl_certificate_key /lab/k.pem; ssl_protocols TLSv1.2 TLSv1.3; ssl_ciphers ECDHE-RSA-AES128-GCM-SHA256; } }
 C
 nginx
 slapd -h 'ldap:/// ldapi:///' -u openldap -g openldap; sleep 1
